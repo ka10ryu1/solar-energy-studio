@@ -1,0 +1,108 @@
+[project]
+name = "solar-energy-studio"
+version = "0.1.0"
+description = "太陽光発電・電力消費を、株価チャート風のインタラクティブなグラフで可視化・分析するダッシュボード"
+readme = "README.md"
+authors = [
+    { name = "Ryuichi Kato" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "python-dotenv>=1.2.5",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 120
+
+[tool.ruff.lint]
+select = [
+    "E", "W",  # pycodestyle
+    "F",       # pyflakes
+    "I",       # import の並び順
+    "N",       # 命名規則
+    "UP",      # 新しい構文への書き換え
+    "B",       # バグになりやすい書き方
+    "SIM",     # 冗長な書き方
+    "RUF",     # ruff 独自ルール
+    "BLE",     # except Exception などの広すぎる例外捕捉
+    "S",       # セキュリティ（try-except-pass の禁止を含む）
+    "D",       # docstring
+    "C90",     # 循環的複雑度
+    "PLR",     # 分岐数・引数の数など
+    "PT",      # pytest のスタイル
+    "G",       # logging の書き方
+    "T20",     # print の禁止
+]
+ignore = [
+    # 日本語の全角記号（（）、：など）を誤検出するため
+    "RUF001", "RUF002", "RUF003",
+    # 日本語の docstring は「。」で終わるため、末尾の英語句読点を要求しない
+    "D415",
+    # モジュール・パッケージ・特殊メソッド・__init__ の docstring は必須にしない
+    "D100", "D104", "D105", "D107",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "S101",     # pytest では assert を使う
+    "D",        # テスト関数の docstring は必須にしない
+    "PLR2004",  # テストの期待値は定数化しない
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+files = ["src", "tests"]
+
+# mypy に加えて ty（Astral）でも型検査する。mypy を基準とし、ty は推論の違いによる見落としを補うために併用する
+[tool.ty.environment]
+python-version = "3.14"
+
+[tool.ty.src]
+include = ["src", "tests"]
+
+# 警告（非推奨の API の利用など）も CI で失敗させる
+[tool.ty.terminal]
+error-on-warning = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+    "--cov",
+    "--cov-report=term-missing",
+]
+# xfail のテストが成功したら失敗扱いにし、不要になった xfail を残さない
+xfail_strict = true
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["solar_energy_studio"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+skip_covered = true

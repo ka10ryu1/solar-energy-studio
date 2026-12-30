@@ -151,6 +151,9 @@ activemq-data/
 
 # Environments
 .env
+# .env の複製や一時ファイルも認証情報を含みうるため除外し、雛形の .env.example だけを管理する
+.env.*
+!.env.example
 .envrc
 .venv
 env/
@@ -221,3 +224,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# アプリのデータ。家庭の電力の実データを含むため管理しない
+/data/
+*.sqlite3
+*.sqlite3-*
+*.sqlite3.*
