@@ -1,0 +1,59 @@
+"""アプリ全体で共有する設定を、環境変数と .env から読み込む。"""
+
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# リポジトリのルート（src/solar_energy_studio/config.py から 2 階層上）。
+# 起動時のカレントフォルダに依存しないよう、.env とデータの保存先の基準にする
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+DATA_DIR_ENV = "SES_DATA_DIR"
+DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
+ENV_FILENAME = ".env"
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    """起動時に環境変数から決まる設定。
+
+    Attributes:
+        data_dir: アプリのデータを保存するディレクトリ（絶対パス）。
+    """
+
+    data_dir: Path
+
+
+def load_env_file(path: Path | None = None) -> None:
+    """.env の値を環境変数に読み込む。既に設定されている環境変数は上書きしない。
+
+    ファイルがない場合は何もしない。
+
+    Args:
+        path: 読み込む .env のパス。省略時はプロジェクト直下の .env。
+    """
+    load_dotenv(path or PROJECT_ROOT / ENV_FILENAME, override=False)
+
+
+def load_app_config(environ: Mapping[str, str] | None = None) -> AppConfig:
+    """環境変数から設定を読み込む。ディレクトリの作成は行わない。
+
+    .env の値も使う場合は、先に `load_env_file` を呼び出す。
+
+    Args:
+        environ: 参照する環境変数。省略時は `os.environ`。
+
+    Returns:
+        読み込んだ設定。
+    """
+    env = os.environ if environ is None else environ
+    raw_data_dir = env.get(DATA_DIR_ENV, "").strip()
+    if not raw_data_dir:
+        return AppConfig(data_dir=DEFAULT_DATA_DIR)
+
+    # .env の値はシェルを通らず「~」が展開されないため、ここで展開する。
+    # 相対パスはプロジェクト直下からのパスとして扱う（絶対パスなら PROJECT_ROOT は無視される）
+    return AppConfig(data_dir=PROJECT_ROOT / Path(raw_data_dir).expanduser())
