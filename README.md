@@ -1,6 +1,8 @@
 # solar-energy-studio
 株価チャート風のインタラクティブなグラフを備えた、太陽光発電・電力消費の可視化・分析ダッシュボード。
 
+開発中です。目指す機能とロードマップは [docs/requirements.md](docs/requirements.md)、開発の規約は [AGENTS.md](AGENTS.md) を参照してください。
+
 ## 開発環境のセットアップ
 
 [uv](https://docs.astral.sh/uv/getting-started/installation/) を使います。Python 3.14 は、なければ uv が `.python-version` に従って自動で用意します。
