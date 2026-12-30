@@ -226,7 +226,23 @@ __marimo__/
 .streamlit/secrets.toml
 
 # アプリのデータ。家庭の電力の実データを含むため管理しない
-/data/
-*.sqlite3
-*.sqlite3-*
-*.sqlite3.*
+# Windows で作ったファイルは拡張子が大文字のことがあるため、大文字・小文字を区別しない形で書く
+# 対象を変えるときは scripts/check-data-files.sh も合わせて直す
+/[dD][aA][tT][aA]
+*.[cC][sS][vV]
+*.[xX][lL][sS]
+*.[xX][lL][sS][xX]
+*.[dD][bB]
+*.[dD][bB]3
+*.[sS][qQ][lL][iI][tT][eE]
+*.[sS][qQ][lL][iI][tT][eE]3
+# SQLite の WAL・ジャーナル（app.db-wal など）と、複製・圧縮したファイル（app.db.bak、power.csv.gz など）
+*.[cC][sS][vV][!0-9A-Za-z]*
+*.[xX][lL][sS][!0-9A-Za-z]*
+*.[xX][lL][sS][xX][!0-9A-Za-z]*
+*.[dD][bB][!0-9A-Za-z]*
+*.[dD][bB]3[!0-9A-Za-z]*
+*.[sS][qQ][lL][iI][tT][eE][!0-9A-Za-z]*
+*.[sS][qQ][lL][iI][tT][eE]3[!0-9A-Za-z]*
+# 架空のテストデータの置き場所だけを例外にする
+!/tests/fixtures/**/*.[cC][sS][vV]

@@ -24,4 +24,4 @@ uv sync --locked
 | 型検査 | `uv run mypy` と `uv run ty check`（両方を通す） |
 | テスト（カバレッジ 90% 未満で失敗） | `uv run pytest` |
 
-PR を作成すると、GitHub Actions（`lint-and-test`）で同じ検証が実行されます。
+PR を作成すると、GitHub Actions（`lint-and-test`）で同じ検証が実行されます。認証情報・実データの混入と、依存関係の脆弱性の検査については [docs/security.md](docs/security.md) を参照してください。

@@ -1,0 +1,40 @@
+name: Dependency audit
+
+# 新しい脆弱性の公表で無関係な PR を失敗させないよう、PR では依存関係（uv.lock）か、このファイルを変えたときだけ実行する。
+# pyproject.toml はリンターなどの設定の変更でも変わるため、対象にしない。
+# 依存関係を変えて uv.lock を更新し忘れた場合は、ci.yml の uv sync --locked が失敗する。
+# 変更がない間に公表された脆弱性は、週 1 回の定期実行で検知する
+on:
+  pull_request:
+    paths:
+      - uv.lock
+      - .github/workflows/dependency-audit.yml
+  schedule:
+    - cron: "23 0 * * 1" # 毎週月曜 9:23（日本時間）
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-audit:
+    name: dependency-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # uv audit は実験的な機能で、予告なく変わりうるため、動作を確認したバージョンに固定する
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.14.0"
+          enable-cache: false
+
+      - name: Audit dependencies
+        run: uv audit --locked --preview-features audit-command
