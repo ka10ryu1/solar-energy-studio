@@ -9,6 +9,8 @@ from typing import NewType
 JST = timezone(timedelta(hours=9))
 
 Wh = NewType("Wh", int)
+# 平均など、Wh の整数にならない計算結果
+MeanWh = NewType("MeanWh", float)
 
 # SQLite の整数の上限
 MAX_WH = 2**63 - 1
@@ -25,6 +27,16 @@ class Item(StrEnum):
     CONSUMPTION = "consumption"
     SELL = "sell"
     BUY = "buy"
+
+
+class EstimatedItem(StrEnum):
+    """計測値から推計する項目。計測値の `Item` と区別する。"""
+
+    CHARGE = "charge"
+    DISCHARGE = "discharge"
+
+
+type EnergyItem = Item | EstimatedItem
 
 
 class SourceKind(StrEnum):
