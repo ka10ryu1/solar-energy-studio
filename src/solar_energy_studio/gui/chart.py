@@ -209,7 +209,7 @@ def _average_line(averages: Sequence[MovingAverage], days: int, palette: Palette
         "data": [
             {"value": None, "text": format_average(average)}
             if average.mean_wh is None
-            else {"value": to_kwh(average.mean_wh), "text": f"{format_average(average)} kWh"}
+            else {"value": to_kwh(average.mean_wh), "text": format_average(average, " kWh")}
             for average in averages
         ],
     }

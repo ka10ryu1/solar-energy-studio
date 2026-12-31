@@ -62,9 +62,13 @@ def format_total(total: EnergyTotal, unit: str = "") -> str:
     return text if is_complete(total) else f"{text}（{_format_hours(total)}）"
 
 
-def format_average(average: MovingAverage) -> str:
-    """移動平均を返す。"""
-    return NOT_COMPUTABLE if average.mean_wh is None else format_kwh(average.mean_wh)
+def format_average(average: MovingAverage, unit: str = "") -> str:
+    """移動平均に単位を付けて返す。求めるのに使った期間（窓）に欠損があれば、窓の充足率を添える。"""
+    if average.mean_wh is None:
+        return NOT_COMPUTABLE
+
+    text = f"{format_kwh(average.mean_wh)}{unit}"
+    return text if average.coverage == 1 else f"{text}（{format_coverage(average)}）"
 
 
 def is_complete(total: EnergyTotal) -> bool:
@@ -88,9 +92,9 @@ def coverage_note(total: EnergyTotal) -> str | None:
     return f"データは {_format_hours(total)}（{format_coverage(total)}）"
 
 
-def format_coverage(total: EnergyTotal) -> str:
+def format_coverage(result: EnergyTotal | MovingAverage) -> str:
     """充足率を返す。揃っていないのに「100.0%」と見えないよう、切り捨てる。"""
-    return f"{math.floor(total.coverage * 1000) / 10:.1f}%"
+    return f"{math.floor(result.coverage * 1000) / 10:.1f}%"
 
 
 def format_length(period: Period) -> str:

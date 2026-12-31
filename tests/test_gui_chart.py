@@ -114,6 +114,25 @@ def test_moving_average_needs_enough_data() -> None:
     assert None not in values_of(option, "発電 90日平均")
 
 
+def test_moving_average_with_missing_data_shows_coverage() -> None:
+    option = week_chart(shown(Item.GENERATION, windows={7, 30, 90}))
+    _, rows = build_table(view_of(week_with_gaps(), Span.WEEK), shown(Item.GENERATION, windows={7, 90}))
+
+    # 3/26 の 7 日間は 168 時間のうち 12 時間が欠損。割合は切り捨てる
+    texts = [point["text"] for point in series_of(option, "発電 7日平均")["data"]]
+    assert texts[:3] == ["7.20 kWh", "7.20 kWh（92.8%）", "算出不能"]
+    # 3/27 の 90 日間は 2160 時間のうち 36 時間が欠損
+    assert series_of(option, "発電 90日平均")["data"][2]["text"] == "7.20 kWh（98.3%）"
+    # 3/30 は、棒には欠損がないが、30 日間は 720 時間のうち 36 時間が欠損
+    assert series_of(option, "発電")["data"][5]["text"] == "7.20 kWh"
+    assert series_of(option, "発電 30日平均")["data"][5]["text"].endswith("（95.0%）")
+    assert [tuple(row.values()) for row in rows[:3]] == [
+        ("2030/3/25（月）", "7.20", "7.20", "7.20"),
+        ("2030/3/26（火）", "3.60（12/24時間）", "7.20（92.8%）", "7.20（99.4%）"),
+        ("2030/3/27（水）", "欠損", "算出不能", "7.20（98.3%）"),
+    ]
+
+
 def test_moving_averages_are_distinguished_by_line_type() -> None:
     option = week_chart()
 

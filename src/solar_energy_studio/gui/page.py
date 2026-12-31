@@ -134,7 +134,9 @@ class _Dashboard:
         self._chart = ui.echart(self._chart_options()).style(f"height: {CHART_HEIGHT}px; touch-action: pan-y")
         self._chart.classes("w-full").bind_visibility_from(mode, "value", value=_CHART_MODE)
         with ui.column().classes("w-full gap-1").bind_visibility_from(mode, "value", value=_TABLE_MODE):
-            ui.label("単位は kWh。（ ）は、データがある時間／全体の時間").classes("text-sm ses-muted")
+            ui.label(
+                "単位は kWh。（ ）は、データがある時間／全体の時間。平均の（ ）は、平均した期間のうちデータがある割合"
+            ).classes("text-sm ses-muted")
             self._table = ui.table(rows=[], row_key=PERIOD_COLUMN).classes("w-full ses-table")
             self._table.props("dense flat bordered")
 
