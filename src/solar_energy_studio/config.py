@@ -17,6 +17,10 @@ DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
 DATABASE_FILENAME = "solar-energy.sqlite3"
 ENV_FILENAME = ".env"
 
+# 平均と期間の比較に必要な充足率（値がある区間の割合）。これより低ければ算出不能とする。
+# 根拠のある値ではなく、仮に決めたもの
+MIN_COVERAGE = 0.9
+
 
 @dataclass(frozen=True)
 class AppConfig:
