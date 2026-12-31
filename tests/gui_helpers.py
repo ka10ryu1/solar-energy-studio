@@ -5,8 +5,10 @@ from datetime import timedelta
 
 from solar_energy_studio.analytics.periods import ComparisonBase, Period, Span
 from solar_energy_studio.analytics.totals import EnergyData
-from solar_energy_studio.gui.selection import Shown
-from solar_energy_studio.gui.view import ITEMS, DashboardView, build_view
+from solar_energy_studio.gui.scope import resolve_scope
+from solar_energy_studio.gui.selection import ITEMS, Shown
+from solar_energy_studio.gui.settings import Settings
+from solar_energy_studio.gui.view import DashboardView, build_view
 from solar_energy_studio.models import EnergyItem, Reading, Wh
 
 ALL_SHOWN = Shown(frozenset(ITEMS), frozenset({7, 30, 90}))
@@ -24,9 +26,10 @@ def steady(
 def view_of(
     data: EnergyData, span: Span = Span.MONTH, base: ComparisonBase = ComparisonBase.PREVIOUS_YEAR
 ) -> DashboardView:
-    view = build_view(data, span, base)
-    assert view is not None
-    return view
+    """長さに合う集計単位で、直近の期間を集計する。"""
+    assert data.period is not None
+    scope = resolve_scope(data.period, Settings(span=span, base=base))
+    return build_view(data, scope.period, scope.unit, scope.base)
 
 
 def shown(*items: EnergyItem, windows: Collection[int] = ()) -> Shown:
