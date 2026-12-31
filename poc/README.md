@@ -20,6 +20,8 @@ uv sync --locked
 uv run python fetch_echarts.py   # Components v2 の自作部品が使う ECharts を static/ に取得する
 ```
 
+証明書のエラー（`UnknownIssuer`）でパッケージを取得できないときは、環境変数 `UV_SYSTEM_CERTS=true` を設定してやり直す。セキュリティ製品などが通信を検査している環境で起こり、OS に登録された証明書を使うと解決することがある。証明書の検証は無効にしない。
+
 ## 起動
 
 どれも `poc/` で実行する。起動した PC からだけ開ける。
@@ -69,7 +71,7 @@ uv run python app_nicegui.py --host 0.0.0.0 --port 8502
 uv run streamlit run app_streamlit_v2.py --server.address 0.0.0.0 --server.port 8503
 ```
 
-2 つは別々のウィンドウで実行する。ファイアウォールの確認が出たら「プライベート ネットワーク」だけを許可する。この許可は、試作を止めても残るため、終わったら「4. 止める」で外す。
+2 つは別々のウィンドウで実行する。先に、Windows の設定で Wi-Fi の種類が「プライベート ネットワーク」になっていることを確かめる。ファイアウォールの確認が出たら「プライベート ネットワーク」だけを許可する。この許可は、試作を止めても残るため、終わったら「4. 止める」で外す。
 
 **WSL2 で動かす場合**
 
@@ -93,7 +95,7 @@ WSL2 をミラーモード（`.wslconfig` の `networkingMode=mirrored`）にし
 New-NetFirewallHyperVRule -Name "ses-poc" -DisplayName "ses-poc" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 8502,8503 -RemoteAddresses 192.0.2.0/24 -Profiles Private
 ```
 
-**Windows と WSL2 のどちらの手順も、まだ実行して確かめていない**。WSL2 の手順の根拠は次の資料で、2 つのポートを `foreach` でまとめる書き方と、全体の組み合わせは、資料にそのままの例がない。
+Windows で動かす手順は、個人の PC と iPhone で確かめた。**WSL2 の手順は、まだ実行して確かめていない**。WSL2 の手順の根拠は次の資料で、2 つのポートを `foreach` でまとめる書き方と、全体の組み合わせは、資料にそのままの例がない。
 
 | 内容 | 資料 |
 |---|---|
