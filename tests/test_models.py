@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from solar_energy_studio.models import InvalidDataError, Reading, Wh
+from solar_energy_studio.models import InvalidDataError, MeanWh, Reading, Wh, to_kwh
 
 START_AT = datetime(2030, 1, 1, 1, tzinfo=UTC)
 
@@ -30,3 +30,8 @@ def test_invalid_energy_is_rejected_without_showing_value(position: int, value: 
 def test_start_without_timezone_is_rejected(start_at: Any) -> None:
     with pytest.raises(InvalidDataError, match="タイムゾーン"):
         Reading(start_at, None, None, None, None)
+
+
+def test_energy_is_converted_to_kwh() -> None:
+    assert to_kwh(Wh(12340)) == 12.34
+    assert to_kwh(MeanWh(500.5)) == 0.5005

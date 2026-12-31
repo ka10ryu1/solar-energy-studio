@@ -30,6 +30,14 @@ class ComparisonBase(StrEnum):
     PREVIOUS_YEAR = "previous_year"
 
 
+class Span(StrEnum):
+    """データの終わりからさかのぼる期間の長さ。"""
+
+    WEEK = "week"
+    MONTH = "month"
+    YEAR = "year"
+
+
 @dataclass(frozen=True, slots=True)
 class Period:
     """期間。始まりを含み、終わりを含まない。日時は日本時間にそろえる。
@@ -50,6 +58,28 @@ class Period:
 
         object.__setattr__(self, "start", self.start.astimezone(JST))
         object.__setattr__(self, "end", self.end.astimezone(JST))
+
+
+def recent_period(data_end: datetime, span: Span) -> Period:
+    """最後のデータがある日までの、直近の期間を日単位で返す。
+
+    1 か月と 1 年は、最後の日と同じ日付の翌日から始める（6/15 までなら 5/16〜6/15、3/31 までなら 3/1〜3/31）。
+    こうすると、どの日で終わっても、前月・前年同期の期間と重ならない。
+
+    Args:
+        data_end: データの終わり（この時刻を含まない）。
+        span: 期間の長さ。
+    """
+    last_day = _unit_start(data_end.astimezone(JST) - timedelta(microseconds=1), Unit.DAY)
+    match span:
+        case Span.WEEK:
+            start = last_day - 6 * _DAY
+        case Span.MONTH:
+            start = _months_before(last_day, 1) + _DAY
+        case Span.YEAR:
+            start = _months_before(last_day, 12) + _DAY
+
+    return Period(start, last_day + _DAY)
 
 
 def split_by_unit(period: Period, unit: Unit) -> Iterator[Period]:

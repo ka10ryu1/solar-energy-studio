@@ -18,12 +18,13 @@
 - 採用したライブラリは次のとおり。これ以外を導入するときはユーザーに確認し、この節に追記する
   - 設定の読み込み: python-dotenv（`.env`）
   - セキュリティ検査: Gitleaks（認証情報。CI でだけ使う）、`uv audit`（依存関係の脆弱性。uv の機能）。採否の理由と、警告が出たときの対応は [docs/security.md](docs/security.md) を参照する
-  - GUI とチャート: NiceGUI と、標準の `ui.echart`（Apache ECharts）。#9 で依存関係に追加する。採用の理由と実装で守ることは [docs/architecture.md](docs/architecture.md) を参照する
+  - GUI とチャート: NiceGUI と、標準の `ui.echart`（Apache ECharts）。採用の理由と実装で守ることは [docs/architecture.md](docs/architecture.md) を参照する
   - 開発用: Ruff（フォーマット・リント）、mypy と ty（型検査。mypy を基準とし、ty で推論の違いによる見落としを補う）、pytest、pytest-cov、Hypothesis（集計の性質テスト。期待値を手で決めたテストを先に書き、その補助に使う）
 
 | 用途 | コマンド |
 |---|---|
 | 環境の準備 | `uv sync --locked` |
+| アプリの起動（<http://127.0.0.1:8080/>） | `uv run python -m solar_energy_studio` |
 | フォーマット | `uv run ruff format .` |
 | ブロック終了後の空行の挿入（漏れは `uv run pytest` でも検出する） | `uv run python tools/insert_block_blank_lines.py src tests tools`（確認だけなら `--check` を付ける） |
 | リント | `uv run ruff check .` |
