@@ -23,6 +23,12 @@ def test_relative_data_dir_is_based_on_repository_root(monkeypatch: pytest.Monke
     assert load_app_config({"SES_DATA_DIR": "data/demo"}).data_dir == REPOSITORY_ROOT / "data" / "demo"
 
 
+def test_database_is_in_data_dir(tmp_path: Path) -> None:
+    config = load_app_config({"SES_DATA_DIR": str(tmp_path)})
+
+    assert config.database_path == tmp_path / "solar-energy.sqlite3"
+
+
 def test_home_in_data_dir_is_expanded(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))  # Windows ではこちらが参照される
