@@ -25,6 +25,7 @@
 |---|---|
 | 環境の準備 | `uv sync --locked` |
 | フォーマット | `uv run ruff format .` |
+| ブロック終了後の空行の挿入（漏れは `uv run pytest` でも検出する） | `uv run python tools/insert_block_blank_lines.py src tests tools`（確認だけなら `--check` を付ける） |
 | リント | `uv run ruff check .` |
 | 型検査 | `uv run mypy` と `uv run ty check`（両方を通す） |
 | テスト（カバレッジ 90% 未満で失敗） | `uv run pytest` |
