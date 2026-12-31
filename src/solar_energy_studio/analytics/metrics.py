@@ -5,6 +5,7 @@ from datetime import timedelta
 from operator import itemgetter
 
 from solar_energy_studio.analytics.periods import (
+    LONGEST_UNIT,
     ComparisonBase,
     Period,
     Unit,
@@ -17,7 +18,6 @@ from solar_energy_studio.models import EnergyItem, MeanWh, Wh
 
 _DAY = timedelta(days=1)
 _WINDOW_DAYS = (7, 30, 90)
-_LONGEST_UNIT_DAYS = {Unit.HOUR: 1, Unit.DAY: 1, Unit.WEEK: 7, Unit.MONTH: 31, Unit.YEAR: 366}
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +98,7 @@ def summarize(data: EnergyData, item: EnergyItem, unit: Unit, period: Period) ->
 
 def available_windows(unit: Unit) -> tuple[int, ...]:
     """集計単位で使える移動平均の日数を返す。集計単位より短くなりうる日数は除く。"""
-    return tuple(days for days in _WINDOW_DAYS if days >= _LONGEST_UNIT_DAYS[unit])
+    return tuple(days for days in _WINDOW_DAYS if days * _DAY >= LONGEST_UNIT[unit])
 
 
 def moving_average(

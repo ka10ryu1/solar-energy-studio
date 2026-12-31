@@ -3,7 +3,7 @@
 from calendar import monthrange
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from enum import StrEnum
 
 from solar_energy_studio.models import JST, is_aware
@@ -21,6 +21,16 @@ class Unit(StrEnum):
     YEAR = "year"
 
 
+# 集計単位 1 つの、いちばん長い場合の長さ
+LONGEST_UNIT: dict[Unit, timedelta] = {
+    Unit.HOUR: timedelta(hours=1),
+    Unit.DAY: _DAY,
+    Unit.WEEK: 7 * _DAY,
+    Unit.MONTH: 31 * _DAY,
+    Unit.YEAR: 366 * _DAY,
+}
+
+
 class ComparisonBase(StrEnum):
     """比較対象の期間の選び方。"""
 
@@ -31,11 +41,20 @@ class ComparisonBase(StrEnum):
 
 
 class Span(StrEnum):
-    """データの終わりからさかのぼる期間の長さ。"""
+    """期間の選び方。1 日から 1 年までは、データの終わりからさかのぼる長さを表す。"""
 
+    DAY = "day"
     WEEK = "week"
     MONTH = "month"
+    THREE_MONTHS = "three_months"
+    SIX_MONTHS = "six_months"
     YEAR = "year"
+    ALL = "all"
+    CUSTOM = "custom"
+
+
+_SPAN_DAYS = {Span.DAY: 1, Span.WEEK: 7}
+_SPAN_MONTHS = {Span.MONTH: 1, Span.THREE_MONTHS: 3, Span.SIX_MONTHS: 6, Span.YEAR: 12}
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,26 +79,65 @@ class Period:
         object.__setattr__(self, "end", self.end.astimezone(JST))
 
 
-def recent_period(data_end: datetime, span: Span) -> Period:
+def recent_period(data_end: datetime, span: Span, steps_back: int = 0) -> Period:
     """最後のデータがある日までの、直近の期間を日単位で返す。
 
-    1 か月と 1 年は、最後の日と同じ日付の翌日から始める（6/15 までなら 5/16〜6/15、3/31 までなら 3/1〜3/31）。
+    1 か月から 1 年までは、最後の日と同じ日付の翌日から始める（6/15 までなら 5/16〜6/15、3/31 までなら 3/1〜3/31）。
     こうすると、どの日で終わっても、前月・前年同期の期間と重ならない。
+
+    前の期間の区切りは、すべて最後の日から数える。隣の期間から順に数えると、月末の日付が失われ、元の期間に戻れなくなる。
 
     Args:
         data_end: データの終わり（この時刻を含まない）。
         span: 期間の長さ。
-    """
-    last_day = _unit_start(data_end.astimezone(JST) - timedelta(microseconds=1), Unit.DAY)
-    match span:
-        case Span.WEEK:
-            start = last_day - 6 * _DAY
-        case Span.MONTH:
-            start = _months_before(last_day, 1) + _DAY
-        case Span.YEAR:
-            start = _months_before(last_day, 12) + _DAY
+        steps_back: いくつ前の期間か。0 なら直近の期間。隣の期間とは、隙間も重なりもない。
 
-    return Period(start, last_day + _DAY)
+    Raises:
+        ValueError: 長さの決まっていない、全期間と任意期間を指定した場合。
+    """
+    last_day = _last_day(data_end.astimezone(JST))
+    if span in _SPAN_DAYS:
+        days = _SPAN_DAYS[span] * _DAY
+        return Period(last_day - (steps_back + 1) * days + _DAY, last_day - steps_back * days + _DAY)
+
+    if span not in _SPAN_MONTHS:
+        raise ValueError("長さの決まった期間を指定してください")
+
+    months = _SPAN_MONTHS[span]
+    before_start, end = (_months_before(last_day, months * steps) for steps in (steps_back + 1, steps_back))
+    return Period(before_start + _DAY, end + _DAY)
+
+
+def shift_period(period: Period, steps_back: int) -> Period:
+    """期間を、同じ長さだけ前へ移した期間を返す。隣の期間とは、隙間も重なりもない。
+
+    月の初めから月末までの期間は、日数ではなく月数を単位に移す（3 月の 1 つ前は、2 月の全体）。
+
+    Args:
+        period: 元の期間。
+        steps_back: いくつ前の期間か。負なら後の期間。
+    """
+    if _is_month_start(period.start) and _is_month_start(period.end):
+        months = (period.end.year - period.start.year) * 12 + period.end.month - period.start.month
+        return Period(*(_months_before(value, months * steps_back) for value in (period.start, period.end)))
+
+    shift = (period.end - period.start) * steps_back
+    return Period(period.start - shift, period.end - shift)
+
+
+def period_of_days(first: date, last: date) -> Period:
+    """最初の日から最後の日まで（最後の日を含む）の期間を返す。
+
+    Raises:
+        ValueError: last が first より前の場合。
+    """
+    start, end = (datetime.combine(value, time(), JST) for value in (first, last))
+    return Period(start, end + _DAY)
+
+
+def whole_days(period: Period) -> Period:
+    """期間に重なる日の全体を返す。"""
+    return Period(_unit_start(period.start, Unit.DAY), _last_day(period.end) + _DAY)
 
 
 def split_by_unit(period: Period, unit: Unit) -> Iterator[Period]:
@@ -132,8 +190,7 @@ def comparison_periods(
 
 
 def _comparison_end(current: Period, start: datetime, months: int) -> datetime:
-    # 終わりは期間に含まれないため、最後に含まれる日を基準にする
-    last_day = _unit_start(current.end - timedelta(microseconds=1), Unit.DAY)
+    last_day = _last_day(current.end)
     if current.start >= last_day:
         # 1 日の中の期間は、比較元の日の同じ時刻と比べる
         return start + (current.end - current.start)
@@ -144,6 +201,11 @@ def _comparison_end(current: Period, start: datetime, months: int) -> datetime:
         return base_day + _DAY
 
     return base_day + (current.end - last_day)
+
+
+def _last_day(end: datetime) -> datetime:
+    """期間に最後に含まれる日の始まりを返す。終わりの時刻は、期間に含まれない。"""
+    return _unit_start(end - timedelta(microseconds=1), Unit.DAY)
 
 
 def _months_before(value: datetime, months: int) -> datetime:

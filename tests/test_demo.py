@@ -63,8 +63,8 @@ def test_battery_is_charged_from_grid(readings: tuple[Reading, ...]) -> None:
     )
 
 
-@pytest.mark.parametrize("span", Span)
-def test_every_span_includes_missing_values(data: EnergyData, span: Span) -> None:
+@pytest.mark.parametrize("span", [Span.WEEK, Span.MONTH, Span.THREE_MONTHS, Span.SIX_MONTHS, Span.YEAR])
+def test_spans_of_week_or_longer_include_missing_values(data: EnergyData, span: Span) -> None:
     assert data.period is not None
 
     assert data.total(Item.GENERATION, recent_period(data.period.end, span)).missing_intervals > 0
