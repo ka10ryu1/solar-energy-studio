@@ -9,9 +9,11 @@ from storage_helpers import jst
 from solar_energy_studio.analytics.periods import (
     ComparisonBase,
     Period,
+    Span,
     Unit,
     available_comparisons,
     comparison_periods,
+    recent_period,
     split_by_unit,
 )
 
@@ -204,3 +206,32 @@ def test_comparison_overlapping_selected_period_is_not_available(
     period: Period, expected: tuple[ComparisonBase, ...]
 ) -> None:
     assert available_comparisons(period) == expected
+
+
+@pytest.mark.parametrize(
+    ("data_end", "span", "expected"),
+    [
+        ("2030/06/16 00:00", Span.WEEK, days("2030/06/09", "2030/06/15")),
+        ("2030/06/16 00:00", Span.MONTH, days("2030/05/16", "2030/06/15")),
+        ("2030/06/16 00:00", Span.YEAR, days("2029/06/16", "2030/06/15")),
+        # 日の途中で終わるデータでは、その日を最後まで含める
+        ("2030/06/15 14:00", Span.WEEK, days("2030/06/09", "2030/06/15")),
+        # 月末と、前の月に同じ日がない場合
+        ("2030/04/01 00:00", Span.MONTH, days("2030/03/01", "2030/03/31")),
+        ("2030/03/31 00:00", Span.MONTH, days("2030/03/01", "2030/03/30")),
+        ("2030/03/01 00:00", Span.MONTH, days("2030/01/29", "2030/02/28")),
+        # うるう日
+        ("2028/03/01 00:00", Span.YEAR, days("2027/03/01", "2028/02/29")),
+    ],
+)
+def test_recent_period_ends_on_last_day_with_data(data_end: str, span: Span, expected: Period) -> None:
+    assert recent_period(jst(data_end), span) == expected
+
+
+def test_recent_period_can_be_compared_on_any_day() -> None:
+    # うるう年を含む 2 年間の、どの日で終わっても、前月・前年同期の期間と重ならない
+    for offset in range(731):
+        end = jst("2027/06/01 00:00") + timedelta(days=offset)
+
+        assert {MONTH, YEAR} <= set(available_comparisons(recent_period(end, Span.MONTH)))
+        assert YEAR in available_comparisons(recent_period(end, Span.YEAR))

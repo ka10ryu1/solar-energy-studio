@@ -11,6 +11,8 @@ JST = timezone(timedelta(hours=9))
 Wh = NewType("Wh", int)
 # 平均など、Wh の整数にならない計算結果
 MeanWh = NewType("MeanWh", float)
+# 画面に表示する単位。保存と集計には使わない
+Kwh = NewType("Kwh", float)
 
 # SQLite の整数の上限
 MAX_WH = 2**63 - 1
@@ -98,6 +100,11 @@ class ValueChange:
     item: Item
     old_wh: Wh | None
     new_wh: Wh
+
+
+def to_kwh(energy_wh: Wh | MeanWh) -> Kwh:
+    """Wh の電力量を、表示に使う kWh に変換する。"""
+    return Kwh(energy_wh / 1000)
 
 
 def is_aware(value: object) -> bool:
