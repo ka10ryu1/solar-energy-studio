@@ -1,8 +1,10 @@
 """画面上部のサマリーに出す文字を組み立てる。"""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from solar_energy_studio.analytics.metrics import PeriodComparison
+from solar_energy_studio.analytics.periods import Period
 from solar_energy_studio.analytics.totals import EnergyTotal
 from solar_energy_studio.config import MIN_COVERAGE
 from solar_energy_studio.gui.text import (
@@ -11,9 +13,11 @@ from solar_energy_studio.gui.text import (
     NOT_COMPUTABLE,
     coverage_note,
     format_coverage,
+    format_hours_period,
     format_kwh,
     format_length,
     format_period,
+    hours_note,
     missing_label,
 )
 from solar_energy_studio.gui.view import DashboardView
@@ -36,13 +40,13 @@ class Comparison:
     Attributes:
         change: 増減率と増減量。
         reason: 増減率や増減量を出せない理由。出せる場合は None。
-        base: 比較元の期間と合計。
+        base: 比較元の期間と合計。比較できる期間がなければ None。
         notes: 比べるときの注意。日数の違いなど。
     """
 
     change: str
     reason: str | None
-    base: str
+    base: str | None
     notes: tuple[str, ...]
 
 
@@ -54,6 +58,24 @@ class Summary:
     generation: Figure
     comparison: Comparison
     others: tuple[Figure, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class VisibleRange:
+    """グラフに表示中の範囲と、項目ごとの合計。"""
+
+    state: str
+    period: str
+    figures: Mapping[Item, Figure]
+
+
+def build_visible_range(period: Period, selected: Period, totals: Mapping[Item, EnergyTotal]) -> VisibleRange:
+    """表示中の範囲の内容を返す。選択期間の全体を表示していれば、そのことが分かるようにする。"""
+    return VisibleRange(
+        "表示中の範囲（選んだ期間の全体）" if period == selected else "表示中の範囲（拡大中）",
+        f"{format_hours_period(period)}（{format_length(period)}）",
+        {item: Figure(f"{ITEM_LABELS[item]}量", _energy(total), hours_note(total)) for item, total in totals.items()},
+    )
 
 
 def build_summary(view: DashboardView) -> Summary:
@@ -75,7 +97,10 @@ def _energy(total: EnergyTotal) -> str:
 
 
 def _comparison(view: DashboardView) -> Comparison:
-    comparison, name = view.comparison, BASE_LABELS[view.base]
+    if view.comparison is None:
+        return Comparison(f"比較 {NOT_COMPUTABLE}", "1年より長い期間は、前年同期と重なるため比べられません", None, ())
+
+    comparison, name = view.comparison[1], BASE_LABELS[view.comparison[0]]
     base = comparison.base
     base_note = coverage_note(base)
     notes = [f"{name}の{base_note}"] if base_note is not None else []

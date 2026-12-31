@@ -2,7 +2,9 @@
 
 from dataclasses import dataclass
 
-from solar_energy_studio.models import EnergyItem
+from solar_energy_studio.models import EnergyItem, EstimatedItem, Item
+
+ITEMS: tuple[EnergyItem, ...] = (*Item, *EstimatedItem)
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,20 +1,21 @@
 """チャートの設定と数値一覧のテスト。値は毎時の値から手で計算した。"""
 
 import json
+import re
 from typing import Any
 
 import pytest
 from analytics_helpers import data, day, days, hours
 from gui_helpers import ALL_SHOWN, shown, steady, view_of
 
-from solar_energy_studio.analytics.periods import ComparisonBase, Span
+from solar_energy_studio.analytics.periods import Period, Span, Unit
 from solar_energy_studio.analytics.totals import EnergyData
-from solar_energy_studio.gui.chart import build_chart
+from solar_energy_studio.gui.chart import build_chart, set_visible_bars
 from solar_energy_studio.gui.palette import DARK, LIGHT
 from solar_energy_studio.gui.selection import Shown
 from solar_energy_studio.gui.table import build_table
 from solar_energy_studio.gui.view import build_view
-from solar_energy_studio.models import EstimatedItem, Item, Reading
+from solar_energy_studio.models import EstimatedItem, Item
 
 
 def week_with_gaps() -> EnergyData:
@@ -186,7 +187,7 @@ def test_charge_and_discharge_are_marked_as_estimates() -> None:
     assert [column["label"] for column in columns] == ["期間", "充電（推計）", "放電（推計）"]
 
 
-@pytest.mark.parametrize("span", Span)
+@pytest.mark.parametrize("span", [span for span in Span if span is not Span.CUSTOM])
 def test_table_shows_same_values_as_chart(span: Span) -> None:
     view = view_of(week_with_gaps(), span)
     option = build_chart(view, ALL_SHOWN, dark=False)
@@ -234,13 +235,91 @@ def test_year_is_aggregated_by_week() -> None:
     assert rows[-1] == {"period": "2030/3/25〜3/31", "generation": "32.40（132/168時間）"}
 
 
-def test_unavailable_comparison_falls_back_to_previous_year() -> None:
-    view = view_of(week_with_gaps(), Span.YEAR, ComparisonBase.PREVIOUS_MONTH)
+def test_upward_and_downward_bars_share_position_without_stacking() -> None:
+    """積み上げると、下向きの項目の 0 が上向きの棒の先に積まれ、「0」の文字が軸から離れる。"""
+    option = week_chart()
 
-    assert view.base is ComparisonBase.PREVIOUS_YEAR
-    assert view.bases == (ComparisonBase.PREVIOUS_YEAR,)
+    for name in ("売電", "買電", "充電（推計）", "放電（推計）"):
+        assert "stack" not in series_of(option, name)
+        assert series_of(option, name)["barGap"] == "-100%"
 
 
-@pytest.mark.parametrize("readings", [[], [Reading(day("2030/03/01").start, None, None, None, None)]])
-def test_data_without_values_has_no_view(readings: list[Reading]) -> None:
-    assert build_view(data(readings), Span.MONTH, ComparisonBase.PREVIOUS_YEAR) is None
+def test_hidden_items_send_no_values() -> None:
+    option = week_chart(shown(Item.CONSUMPTION, windows={7}))
+
+    assert {series["name"] for series in option["series"] if series["data"]} == {"消費", "消費 7日平均", "missing0"}
+
+
+def test_zero_labels_can_be_omitted_without_changing_values() -> None:
+    view = view_of(week_with_gaps(), Span.WEEK)
+    option = build_chart(view, ALL_SHOWN, dark=False, labels_zeros=False)
+
+    assert not any("label" in bar for name in ("発電", "放電（推計）") for bar in series_of(option, name)["data"])
+    assert values_of(option, "発電") == values_of(week_chart(), "発電")
+    # 欠損の印は、棒の数によらず付ける
+    assert marks_of(option, 0) == {2: "欠損", 4: "消費欠損"}
+
+
+def test_bars_without_data_have_short_reason() -> None:
+    option = build_chart(view_of(week_with_gaps(), Span.YEAR), ALL_SHOWN, dark=False)
+
+    assert marks_of(option, 1)[0] == "なし"
+    assert series_of(option, "売電")["data"][0]["text"] == "データなし"
+
+
+def test_every_panel_is_zoomed_together() -> None:
+    option = week_chart()
+
+    assert [(zoom["type"], zoom["xAxisIndex"]) for zoom in option["dataZoom"]] == [
+        ("inside", [0, 1, 2]),
+        ("slider", [0, 1, 2]),
+    ]
+    # 縦の指の動きを、チャートで止めない
+    assert option["dataZoom"][0]["preventDefaultMouseMove"] is False
+    # 1 本だけまでは拡大しない（番号の差が 1 なら 2 本）
+    assert [zoom["minValueSpan"] for zoom in option["dataZoom"]] == [1, 1]
+    # 0 を除いて拡大する設定（scale）にしていないため、縦軸には必ず 0 が入る
+    assert all("scale" not in axis for axis in option["yAxis"])
+
+
+def test_visible_bars_are_set_and_removed() -> None:
+    option = week_chart()
+    assert all("startValue" not in zoom for zoom in option["dataZoom"])
+
+    set_visible_bars(option, (2, 5))
+    assert [(zoom["startValue"], zoom["endValue"]) for zoom in option["dataZoom"]] == [(2, 5), (2, 5)]
+
+    set_visible_bars(option, None)
+    assert all("startValue" not in zoom and "endValue" not in zoom for zoom in option["dataZoom"])
+
+
+@pytest.mark.parametrize(
+    ("period", "unit", "expected"),
+    [
+        (day("2030/03/25"), Unit.HOUR, "00:00"),
+        (days("2030/03/25", "2030/03/31"), Unit.HOUR, "3/25 00:00"),
+        (days("2030/03/25", "2030/03/31"), Unit.DAY, "3/25"),
+        (days("2029/04/01", "2030/03/31"), Unit.WEEK, "3/26"),
+        # 1 年より長ければ、年も書く
+        (days("2028/01/01", "2028/12/31"), Unit.DAY, "1/1"),
+        (days("2029/03/30", "2030/03/31"), Unit.DAY, "2029/3/30"),
+        (days("2029/03/30", "2030/03/31"), Unit.WEEK, "2029/3/26"),
+        (days("2029/03/30", "2030/03/31"), Unit.MONTH, "2029年3月"),
+        (days("2029/03/30", "2030/03/31"), Unit.YEAR, "2029年"),
+    ],
+)
+def test_axis_label_is_short_but_unambiguous(period: Period, unit: Unit, expected: str) -> None:
+    axis = build_chart(build_view(week_with_gaps(), period, unit, None), ALL_SHOWN, dark=False)["xAxis"][0]
+
+    assert format_axis_label(axis["axisLabel"][":formatter"], axis["data"][0]) == expected
+
+
+def format_axis_label(formatter: str, value: str) -> str:
+    """目盛りの書式を、JavaScript を動かさずに確かめる。使っている形は、そのまま返すか、replace 1 回だけ。"""
+    if formatter == "(value) => value":
+        return value
+
+    match = re.fullmatch(r"\(value\) => value\.replace\(/(.*)/, '(.*)'\)", formatter)
+    assert match is not None
+    pattern, replacement = match.groups()
+    return re.sub(pattern.replace(r"\/", "/"), re.sub(r"\$(\d)", r"\\\1", replacement), value, count=1)

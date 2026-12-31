@@ -22,6 +22,7 @@ class Palette:
         text: 文字。
         muted: 目盛りなどの控えめな文字。
         grid: 目盛り線。
+        slider: 範囲を選ぶ帯のうち、表示中の部分。
     """
 
     items: dict[EnergyItem, str]
@@ -30,6 +31,7 @@ class Palette:
     text: str
     muted: str
     grid: str
+    slider: str
 
 
 LIGHT = Palette(
@@ -46,6 +48,7 @@ LIGHT = Palette(
     text="#191919",
     muted="#666666",
     grid="#e7e7e7",
+    slider="rgba(102, 102, 102, 0.25)",
 )
 DARK = Palette(
     items={
@@ -61,6 +64,7 @@ DARK = Palette(
     text="#efefef",
     muted="#a8a8a8",
     grid="#303030",
+    slider="rgba(168, 168, 168, 0.3)",
 )
 
 
