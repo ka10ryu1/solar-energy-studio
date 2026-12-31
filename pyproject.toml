@@ -72,14 +72,14 @@ max-complexity = 10
 [tool.mypy]
 python_version = "3.14"
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "tools"]
 
 # mypy に加えて ty（Astral）でも型検査する。mypy を基準とし、ty は推論の違いによる見落としを補うために併用する
 [tool.ty.environment]
 python-version = "3.14"
 
 [tool.ty.src]
-include = ["src", "tests"]
+include = ["src", "tests", "tools"]
 
 # 警告（非推奨の API の利用など）も CI で失敗させる
 [tool.ty.terminal]
