@@ -13,6 +13,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 DATA_DIR_ENV = "SES_DATA_DIR"
 DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
+# 更新前の写しも同じ拡張子で作る。変えるときは .gitignore と scripts/check-data-files.sh の対象に入る名前にする
+DATABASE_FILENAME = "solar-energy.sqlite3"
 ENV_FILENAME = ".env"
 
 
@@ -25,6 +27,11 @@ class AppConfig:
     """
 
     data_dir: Path
+
+    @property
+    def database_path(self) -> Path:
+        """SQLite の DB のパス。"""
+        return self.data_dir / DATABASE_FILENAME
 
 
 def load_env_file(path: Path | None = None) -> None:
