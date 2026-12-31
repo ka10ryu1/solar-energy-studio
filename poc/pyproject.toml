@@ -1,0 +1,19 @@
+[project]
+name = "solar-energy-studio-poc"
+version = "0.0.0"
+description = "チャートと GUI フレームワークの比較検証（#5）用の試作。本体の依存関係には含めない"
+requires-python = ">=3.14"
+# 3 つの試作で共通に使うもの。フレームワークは下のグループに分け、依存関係の数を別々に数えられるようにする
+dependencies = [
+    "numpy==2.6.0",
+]
+
+[dependency-groups]
+streamlit = ["streamlit==1.69.0"]
+streamlit-echarts = ["streamlit==1.69.0", "streamlit-echarts==0.7.0"]
+nicegui = ["nicegui==4.2.0"]
+verify = ["playwright==1.66.1"]
+
+[tool.uv]
+package = false
+default-groups = ["streamlit", "streamlit-echarts", "nicegui", "verify"]
