@@ -12,7 +12,9 @@ from solar_energy_studio.gui.dashboard import Dashboard
 from solar_energy_studio.gui.export_menu import ExportMenu
 from solar_energy_studio.gui.import_dialog import ImportDialog
 from solar_energy_studio.gui.palette import build_css_variables
+from solar_energy_studio.gui.phone_dialog import PhoneDialog
 from solar_energy_studio.gui.settings import Settings
+from solar_energy_studio.lan_access import LanAccess, is_own_computer
 from solar_energy_studio.loading import describe_failure
 from solar_energy_studio.models import SOURCE_LABELS, SourceKind
 from solar_energy_studio.store import EnergyStore, LoadedSource
@@ -37,12 +39,18 @@ body { background: var(--ses-surface); color: var(--ses-text); }
 .ses-facts { display: grid; grid-template-columns: minmax(6rem, auto) 1fr; gap: 4px 16px; margin: 0; }
 .ses-facts dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .ses-caution { border-left: 4px solid currentColor; padding-left: 8px; }
+.ses-pin { font-size: 2.5rem; font-weight: 700; line-height: 1.2; letter-spacing: 0.15em; }
 .ses-problems { max-height: 40vh; overflow-y: auto; flex-wrap: nowrap; }
 """
 
 
-def create_root(loaded: Future[EnergyStore]) -> Callable[[], Awaitable[None]]:
-    """ブラウザが開くたびに画面を作る関数を返す。データの準備が終わっていなければ、終わるまで処理中と表示する。"""
+def create_root(loaded: Future[EnergyStore], access: LanAccess | None = None) -> Callable[[], Awaitable[None]]:
+    """ブラウザが開くたびに画面を作る関数を返す。データの準備が終わっていなければ、終わるまで処理中と表示する。
+
+    Args:
+        loaded: データの準備の結果。
+        access: LAN の端末に求める PIN。LAN に公開しなければ None。
+    """
     # 取り込みで集計元が変わったことを、開いているすべての画面に知らせる
     data_changed: Event[[]] = Event()
 
@@ -91,6 +99,11 @@ def create_root(loaded: Future[EnergyStore]) -> Callable[[], Awaitable[None]]:
             return
 
         screen = _Screen(store, settings, header, badge, data_changed)
+        # LAN の端末には、認証済みでも PIN を見せないため、ボタンも作らない
+        if access is not None and is_own_computer(client.request.scope):
+            with header:
+                PhoneDialog(access)
+
         await screen.draw()
 
     return root
