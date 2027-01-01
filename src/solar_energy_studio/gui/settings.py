@@ -9,11 +9,9 @@ from typing import Any
 
 from solar_energy_studio.analytics.metrics import available_windows
 from solar_energy_studio.analytics.periods import ComparisonBase, Period, Span, Unit, period_of_days
+from solar_energy_studio.config import FIRST_DATE, LAST_DATE
 from solar_energy_studio.gui.selection import ITEMS
 from solar_energy_studio.models import EnergyItem
-
-# 任意期間に指定できる日付の範囲。日付の計算で扱える範囲を超えず、どの長さでも月ごとの表示を選べるようにする
-FIRST_DATE, LAST_DATE = date(2000, 1, 1), date(2099, 12, 31)
 
 # 形を変えて、前の設定を読めなくなったら増やす
 _VERSION = 1

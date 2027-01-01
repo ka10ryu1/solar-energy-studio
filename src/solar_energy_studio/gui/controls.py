@@ -40,6 +40,10 @@ class Choices[T]:
         """ボタンの並びに CSS のクラスを加える。"""
         self._row.classes(names)
 
+    def set_visibility(self, visible: bool) -> None:
+        """すべてのボタンの表示・非表示を切り替える。"""
+        self._row.set_visibility(visible)
+
     def show(self, selected: T | None, *, hidden: Collection[T] = (), disabled: Collection[T] = ()) -> None:
         """選択中の値と、選べない値を反映する。"""
         for value, button in self._buttons.items():

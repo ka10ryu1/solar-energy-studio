@@ -137,8 +137,10 @@ def test_unsupported_version_is_rejected_without_writing(stored_path: Path, vers
 
     before = files(stored_path.parent)
 
-    with pytest.raises(StorageError, match="対応していません"), open_database(stored_path):
+    with pytest.raises(StorageError, match="対応していません") as error, open_database(stored_path):
         pass
+
+    assert error.value.reason == "unsupported_version"
 
     assert files(stored_path.parent) == before
 
@@ -151,9 +153,10 @@ def test_database_of_another_application_is_rejected_without_writing(path: Path,
 
     before = files(path.parent)
 
-    with pytest.raises(StorageError, match="このアプリの DB ではありません"), open_database(path):
+    with pytest.raises(StorageError, match="このアプリの DB ではありません") as error, open_database(path):
         pass
 
+    assert error.value.reason == "another_application"
     assert files(path.parent) == before
 
 
@@ -199,9 +202,11 @@ def test_broken_file_is_rejected_without_writing(stored_path: Path) -> None:
     for name, content in broken_files.items():
         stored_path.write_bytes(content)
 
-        with pytest.raises(StorageError, match="壊れて"), open_database(stored_path):
+        with pytest.raises(StorageError, match="壊れて") as error, open_database(stored_path):
             pytest.fail(f"opened: {name}")
 
+        # ほかは SQLite の例外がつながっていて、理由が分かる
+        assert error.value.reason == ("integrity_check" if name == "index mismatch" else None)
         assert files(stored_path.parent) == {DATABASE_NAME: content}, name
 
 
@@ -223,6 +228,7 @@ def test_network_folder_is_rejected() -> None:
     with pytest.raises(StorageError, match="ネットワーク上のフォルダ") as error, open_database(path):
         pass
 
+    assert error.value.reason == "network_folder"
     assert "server" not in str(error.value)
 
 
@@ -327,8 +333,10 @@ def test_migration_breaking_references_is_rejected(stored_path: Path, monkeypatc
     before = contents(stored_path)
     add_migration(monkeypatch, "DELETE FROM readings")
 
-    with pytest.raises(StorageError, match="参照の不整合"), open_database(stored_path):
+    with pytest.raises(StorageError, match="参照の不整合") as error, open_database(stored_path):
         pass
+
+    assert error.value.reason == "foreign_key_check"
 
     assert contents(stored_path) == before
 

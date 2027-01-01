@@ -48,6 +48,10 @@ class SourceKind(StrEnum):
     DEMO = "demo"
 
 
+# 画面、DB の計測元の名前、CSV の「計測元」の列で共通に使う。変えると、書き出し済みの CSV を取り込めなくなる
+SOURCE_LABELS = {SourceKind.ACTUAL: "実データ", SourceKind.DEMO: "架空データ"}
+
+
 @dataclass(frozen=True, slots=True)
 class Reading:
     """1 つの区間の計測値。欠損は None で表し、0 と区別する。
