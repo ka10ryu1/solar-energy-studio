@@ -3,6 +3,7 @@
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -20,6 +21,13 @@ ENV_FILENAME = ".env"
 # 平均と期間の比較に必要な充足率（値がある区間の割合）。これより低ければ算出不能とする。
 # 根拠のある値ではなく、仮に決めたもの
 MIN_COVERAGE = 0.9
+
+# 任意期間と、取り込む計測値の日付の範囲。日付の計算で扱える範囲を超えず、どの長さでも月ごとの表示を選べるようにする
+FIRST_DATE, LAST_DATE = date(2000, 1, 1), date(2099, 12, 31)
+
+# 取り込むファイルの大きさの上限。30 分値 10 年分の標準形式（約 10 MB）が、余裕を持って入る
+MAX_IMPORT_MEGABYTES = 20
+MAX_IMPORT_BYTES = MAX_IMPORT_MEGABYTES * 1024 * 1024
 
 
 @dataclass(frozen=True)
