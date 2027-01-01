@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from solar_energy_studio.analytics.totals import EnergyData
+from solar_energy_studio.config import ConfigError
 from solar_energy_studio.demo import INTERVAL_MINUTES, generate_readings
 from solar_energy_studio.models import SourceKind
 from solar_energy_studio.storage.database import StorageError, describing_errors, open_database
@@ -58,7 +59,7 @@ def start_loading(database_path: Path, last_day: date) -> Future[EnergyStore]:
 
 def describe_failure(error: BaseException) -> str:
     """失敗した理由を、利用者向けの文で返す。"""
-    if isinstance(error, StorageError):
+    if isinstance(error, (ConfigError, StorageError)):
         return str(error)
 
     # 想定外の例外の本文には、値やパスが含まれうるため、種類だけを出す

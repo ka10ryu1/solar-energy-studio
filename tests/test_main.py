@@ -1,5 +1,6 @@
 """起動の処理のテスト。準備の失敗で止まることだけは、実際にサーバーを起動して確かめる。"""
 
+import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -8,9 +9,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-import nicegui
 import pytest
-from server_helpers import free_port, server_environment
+from server_helpers import server_environment
 from starlette.formparsers import MultiPartParser
 
 from solar_energy_studio import __main__ as app
@@ -19,7 +19,7 @@ from solar_energy_studio.models import JST
 from solar_energy_studio.storage.database import open_database
 from solar_energy_studio.store import EnergyStore
 
-# 空いているポートで起動する。第 3 引数が early なら、準備が終わってからサーバーを起動する。
+# 第 2 引数が early なら、準備が終わってからサーバーを起動する。
 # late なら、サーバーが動き出すまで架空データの作成を待たせる
 RUN_APP = """
 import sys, time
@@ -42,8 +42,7 @@ def generate_late(last_day):
     return generate(last_day)
 
 config.PROJECT_ROOT = Path(sys.argv[1])
-app.PORT = int(sys.argv[2])
-if sys.argv[3] == "late":
+if sys.argv[2] == "late":
     loading.generate_readings = generate_late
 else:
     app.start_loading = start_and_wait
@@ -52,14 +51,7 @@ sys.exit(app.main())
 """
 
 
-@pytest.fixture(autouse=True)
-def _data_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("SES_DATA_DIR", str(tmp_path / "data"))
-    # 開発者の .env を読まない
-    monkeypatch.setattr(config, "PROJECT_ROOT", tmp_path)
-    # NiceGUI のアプリはプロセスに 1 つだけで、画面のテストの後では「起動済み」のまま残り、ミドルウェアを加えられない
-    monkeypatch.setattr(nicegui.app, "middleware_stack", None)
-    monkeypatch.setattr(nicegui.app, "user_middleware", [])
+pytestmark = pytest.mark.usefixtures("isolated_main")
 
 
 @pytest.fixture
@@ -80,7 +72,10 @@ def test_server_listens_only_on_this_computer(run_options: dict[str, Any]) -> No
     assert app.main() == 0
 
     assert run_options["host"] == "127.0.0.1"
+    assert run_options["port"] == int(os.environ["SES_PORT"])
     assert run_options["reconnect_timeout"] == 600
+    # 止めるときに、残った要求を待ち続けない
+    assert run_options["timeout_graceful_shutdown"] == 3
     assert run_options["reload"] is False
     # インターネットを経由した公開（on_air）を使わない
     assert "on_air" not in run_options
@@ -101,7 +96,9 @@ def test_demo_data_ends_yesterday(monkeypatch: pytest.MonkeyPatch, run_options: 
 
     def record(_: Path, last_day: date) -> Future[EnergyStore]:
         days.append(last_day)
-        return Future()
+        loaded: Future[EnergyStore] = Future()
+        loaded.set_result(EnergyStore(Path(), {}))
+        return loaded
 
     monkeypatch.setattr("solar_energy_studio.__main__.start_loading", record)
     before = datetime.now(JST).date()
@@ -133,7 +130,7 @@ def test_failure_after_opening_database_stops_server_with_reason(tmp_path: Path,
         conn.execute("CREATE TRIGGER stop BEFORE INSERT ON readings BEGIN SELECT RAISE(ABORT, 'secret'); END")
 
     result = subprocess.run(  # noqa: S603  このファイルで決めたコマンドだけを実行する
-        [sys.executable, "-c", RUN_APP, str(tmp_path), str(free_port()), timing],
+        [sys.executable, "-c", RUN_APP, str(tmp_path), timing],
         env=server_environment(),
         cwd=tmp_path,
         capture_output=True,
@@ -153,7 +150,7 @@ def test_unusable_port_stops_startup_with_reason(
     monkeypatch.setattr("nicegui.ui.run", raising(SystemExit(1)))
 
     assert app.main() == 1
-    assert "画面のサーバーを起動できませんでした。ポート 8080" in capsys.readouterr().err
+    assert f"起動できませんでした。ポート {os.environ['SES_PORT']}" in capsys.readouterr().err
 
 
 def test_interrupt_is_normal_exit(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -161,3 +158,17 @@ def test_interrupt_is_normal_exit(monkeypatch: pytest.MonkeyPatch, capsys: pytes
 
     assert app.main() == 0
     assert "Traceback" not in capsys.readouterr().err
+
+
+def test_invalid_port_stops_startup_with_reason(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, run_options: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("SES_PORT", "secret")
+
+    assert app.main() == 1
+
+    message = capsys.readouterr().err
+    assert "起動できませんでした。SES_PORT には、1024 から 65535 までの整数" in message
+    assert "secret" not in message
+    assert not run_options
+    assert not (tmp_path / "data").exists()
