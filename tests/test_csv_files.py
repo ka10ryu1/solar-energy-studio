@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from analytics_helpers import data, days
+from csv_helpers import problems
 from storage_helpers import Row, jst, reading, to_rows
 
 from solar_energy_studio.analytics.periods import Period, Unit
@@ -30,14 +31,6 @@ MAX_WH = 9223372036854775807
 
 def file_of(*lines: str) -> bytes:
     return "".join(f"{line}\n" for line in (HEADER, *lines)).encode()
-
-
-def problems(content: bytes) -> list[tuple[int | None, str]]:
-    with pytest.raises(CsvError) as raised:
-        read_csv(content)
-
-    assert raised.value.total == len(raised.value.problems)
-    return [(problem.line, problem.reason) for problem in raised.value.problems]
 
 
 def test_standard_file_is_read() -> None:
@@ -217,7 +210,7 @@ def test_problems_do_not_contain_file_contents() -> None:
         (b"\xef\xbb\xbf\r\n", "ファイルが空です"),
         (file_of(), "見出しだけで、計測値の行がありません"),
         (f"{HEADER},備考\n".encode(), "対応していない形式です"),
-        ("データ日時,発電量(kwh)\n2030/01/01 10:00,3.00\n".encode(), "対応していない形式です"),
+        ("日付,発電量\n2030/01/01,3.00\n".encode(), "対応していない形式です"),
         # 見出しのないファイル
         (f"{FIRST}\n".encode(), "対応していない形式です"),
         (f"{HEADER}\n{FIRST}\n".encode("utf-16"), "文字コードを読み取れません"),

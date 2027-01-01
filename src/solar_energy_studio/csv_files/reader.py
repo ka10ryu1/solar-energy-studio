@@ -4,7 +4,7 @@ import csv
 import io
 from collections.abc import Iterator, Sequence
 
-from solar_energy_studio.csv_files import standard, totals
+from solar_energy_studio.csv_files import manufacturer, standard, totals
 from solar_energy_studio.csv_files.content import CsvContent, CsvError, Problems, file_error
 
 
@@ -21,10 +21,14 @@ def read_csv(content: bytes) -> CsvContent:
         problems.raise_if_any()
         raise file_error("ファイルが空です")
 
-    if tuple(header) != standard.HEADER:
-        raise _unknown_header(header)
-
-    return standard.read_rows(rows, problems)
+    # 列の名前・数・順序がすべて同じときだけ読む。違う列を、推測で当てはめない
+    match tuple(header):
+        case standard.HEADER:
+            return standard.read_rows(rows, problems)
+        case manufacturer.HEADER:
+            return manufacturer.read_rows(rows, problems)
+        case _:
+            raise _unknown_header(header)
 
 
 def ends_with_newline(content: bytes) -> bool:
@@ -62,11 +66,21 @@ def _unknown_header(header: Sequence[str]) -> CsvError:
     if totals.is_totals_header(header):
         return file_error("集計結果の CSV は取り込めません。書き出しのときに「計測値」を選んだ CSV を選んでください")
 
-    missing = [name for name in standard.HEADER if name not in header]
-    if 0 < len(missing) < len(standard.HEADER):
-        return file_error(f"見出しに、必要な列がありません：{'、'.join(missing)}")
+    # 2 つの形式に、同じ名前の列はない。メーカー形式の kwh が kWh に変わると、標準形式の列と同じ名前に
+    # なるため、先にメーカー形式と比べる
+    for label, expected in (("メーカーのアプリの形式", manufacturer.HEADER), ("標準形式", standard.HEADER)):
+        missing = [name for name in expected if name not in header]
+        if not missing:
+            return file_error(f"対応していない形式です。見出しが{label}と違います（列が多いか、並び順が違います）")
+
+        if len(missing) < len(expected):
+            return file_error(
+                f"見出しに、必要な列がありません：{'、'.join(missing)}"
+                f"（{label}と比べました。大文字と小文字も区別します）"
+            )
 
     return file_error(
-        "対応していない形式です。1 行目の見出しが、このアプリの標準形式（計測値の書き出しと同じ形）と違います。"
+        "対応していない形式です。1 行目の見出しが、メーカーのアプリの形式とも、"
+        "このアプリの標準形式（計測値の書き出しと同じ形）とも違います。"
         "UTF-8 か Shift_JIS（CP932）以外の文字コードでも、見出しを読み取れません"
     )

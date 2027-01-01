@@ -222,11 +222,11 @@ def test_moving_average_without_data() -> None:
 
 def test_moving_average_of_estimate_is_marked_as_estimate() -> None:
     # 発電だけがあるので、そのまま充電とみなす
-    source = data(constant(days("2030/01/01", "2030/01/07"), 10))
+    source = data(constant(days("2030/01/01", "2030/01/07"), 100))
 
     (average,) = moving_average(source, EstimatedItem.CHARGE, Unit.DAY, day("2030/01/07"), 7)
 
-    assert average.mean_wh == 240.0
+    assert average.mean_wh == 2400.0
     assert average.item is EstimatedItem.CHARGE
 
 

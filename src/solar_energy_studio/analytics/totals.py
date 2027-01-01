@@ -8,7 +8,7 @@ from itertools import accumulate, pairwise
 from operator import attrgetter
 
 from solar_energy_studio.analytics.periods import Period, Unit, split_by_unit
-from solar_energy_studio.config import MIN_COVERAGE
+from solar_energy_studio.config import MIN_COVERAGE, NET_CHARGE_TOLERANCE_WH
 from solar_energy_studio.models import JST, EnergyItem, EstimatedItem, Item, Reading, Wh
 
 
@@ -157,8 +157,12 @@ def _columns(rows: Sequence[Reading]) -> dict[EnergyItem, list[Wh | None]]:
 
 
 def _net_charge(row: Reading) -> int | None:
-    """正味の充電量の推計値を返す。負なら放電を表す。4 項目のどれかが欠損していれば None を返す。"""
+    """正味の充電量の推計値を返す。負なら放電を表す。4 項目のどれかが欠損していれば None を返す。
+
+    丸めの誤差だけで出うる小さな値は、充電とも放電とも決められないため 0 とする。
+    """
     if row.generation_wh is None or row.consumption_wh is None or row.sell_wh is None or row.buy_wh is None:
         return None
 
-    return row.generation_wh + row.buy_wh - row.consumption_wh - row.sell_wh
+    net = row.generation_wh + row.buy_wh - row.consumption_wh - row.sell_wh
+    return 0 if abs(net) <= NET_CHARGE_TOLERANCE_WH else net
