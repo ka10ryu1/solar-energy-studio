@@ -11,12 +11,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from starlette.formparsers import MultiPartParser
 
 from solar_energy_studio import __main__ as app
 from solar_energy_studio import config
-from solar_energy_studio.analytics.totals import EnergyData
 from solar_energy_studio.models import JST
 from solar_energy_studio.storage.database import open_database
+from solar_energy_studio.store import EnergyStore
 
 # 空いているポートで起動する。第 3 引数が early なら、準備が終わってからサーバーを起動する。
 # late なら、サーバーが動き出すまで架空データの作成を待たせる
@@ -82,10 +83,20 @@ def test_server_listens_only_on_this_computer(run_options: dict[str, Any]) -> No
     assert "on_air" not in run_options
 
 
+def test_uploaded_files_stay_in_memory(monkeypatch: pytest.MonkeyPatch, run_options: dict[str, Any]) -> None:
+    """既定では、1 MB を超えるファイルの写しが OS の一時フォルダに作られる。取り込める大きさまでは作らせない。"""
+    monkeypatch.setattr(MultiPartParser, "spool_max_size", 1024 * 1024)
+
+    assert app.main() == 0
+
+    assert run_options
+    assert MultiPartParser.spool_max_size == config.MAX_IMPORT_BYTES
+
+
 def test_demo_data_ends_yesterday(monkeypatch: pytest.MonkeyPatch, run_options: dict[str, Any]) -> None:
     days: list[Any] = []
 
-    def record(_: Path, last_day: date) -> Future[EnergyData]:
+    def record(_: Path, last_day: date) -> Future[EnergyStore]:
         days.append(last_day)
         return Future()
 

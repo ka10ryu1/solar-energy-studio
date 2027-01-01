@@ -1,18 +1,25 @@
-"""計測値を取り込む。何が変わるかの計算（plan_import）と、保存（save_import）を分ける。"""
+"""計測値を取り込む。何が変わるかの計算（plan_import・review_import）と、保存（save_import）を分ける。"""
 
 import logging
 import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from enum import Enum
 
-from solar_energy_studio.models import InvalidDataError, Item, Reading, SourceKind, ValueChange, is_aware
+from solar_energy_studio.models import (
+    SOURCE_LABELS,
+    InvalidDataError,
+    Item,
+    Reading,
+    SourceKind,
+    ValueChange,
+    is_aware,
+)
 from solar_energy_studio.storage.database import transaction
-from solar_energy_studio.storage.readings import Source, find_source, read_readings, to_unix
+from solar_energy_studio.storage.readings import Source, find_source, list_imports, read_readings, to_unix
 
 logger = logging.getLogger(__name__)
-
-_SOURCE_NAMES = {SourceKind.ACTUAL: "実データ", SourceKind.DEMO: "架空データ"}
 
 
 @dataclass(frozen=True)
@@ -88,6 +95,35 @@ class ImportPlan:
         """変わる値の数。"""
         return len(self.changes)
 
+    @property
+    def overwritten_values(self) -> int:
+        """変わる値のうち、以前の値を別の値に置き換える数。欠損の補完は含まない。"""
+        return sum(change.old_wh is not None for change in self.changes)
+
+
+class Caution(Enum):
+    """取り込む前に、利用者に確かめてもらうこと。どれも、取り込みを禁止するものではない。"""
+
+    SAME_FILE = "same_file"
+    OLDER_FILE = "older_file"
+    UNKNOWN_AGE = "unknown_age"
+
+
+@dataclass(frozen=True)
+class ImportReview:
+    """取り込む前の確認に使う内容。"""
+
+    plan: ImportPlan
+    cautions: frozenset[Caution]
+
+
+class ReviewChangedError(Exception):
+    """確認した後に DB が変わり、取り込みの内容が確認したものと違う。review は、計算し直した内容。"""
+
+    def __init__(self, review: ImportReview) -> None:
+        super().__init__("確認した後に、取り込みの内容が変わりました")
+        self.review = review
+
 
 def plan_import(conn: sqlite3.Connection, data: ImportData) -> ImportPlan:
     """取り込むと何が変わるかを計算する。DB は変更しない。
@@ -119,20 +155,61 @@ def plan_import(conn: sqlite3.Connection, data: ImportData) -> ImportPlan:
     return ImportPlan(tuple(added), tuple(updated), tuple(changes), kept_values)
 
 
-def save_import(conn: sqlite3.Connection, data: ImportData) -> ImportPlan:
+def review_import(conn: sqlite3.Connection, data: ImportData) -> ImportReview:
+    """取り込むと何が変わるかと、注意することを調べる。DB は変更しない。
+
+    条件と理由は docs/architecture.md の「取り込みの規則」にある。
+
+    Raises:
+        InvalidDataError: 区間の長さが、保存済みの計測値と違う場合。
+    """
+    plan = plan_import(conn, data)
+    records = list_imports(conn, data.source_kind)
+    cautions: set[Caution] = set()
+    if data.file_sha256 is not None and any(record.file_sha256 == data.file_sha256 for record in records):
+        cautions.add(Caution.SAME_FILE)
+
+    if plan.overwritten_values:
+        modified_at = data.file_modified_at
+        # SHA-256 がない記録は、ファイルからの取り込みではなく、アプリが作った架空データなので比べない
+        imported = [record.file_modified_at for record in records if record.file_sha256 is not None]
+        latest = max((time for time in imported if time is not None), default=None)
+        if modified_at is not None and latest is not None and modified_at < latest:
+            cautions.add(Caution.OLDER_FILE)
+        elif modified_at is None or None in imported:
+            cautions.add(Caution.UNKNOWN_AGE)
+
+    return ImportReview(plan, frozenset(cautions))
+
+
+def save_import(conn: sqlite3.Connection, data: ImportData, confirmed: ImportReview | None = None) -> ImportPlan:
     """計測値と取り込みの記録を保存する。失敗したら何も変えない。
 
-    事前に計算した内容は受け取らず、保存と同じトランザクションの中で計算し直す。
-    確認してから保存するまでの間に、別の取り込みで DB が変わることがあるため。
+    変更の内容は、保存と同じトランザクションの中で計算し直す。確認してから保存するまでの間に、
+    別の取り込みで DB が変わることがあるため。
+
+    Args:
+        conn: DB への接続。
+        data: 取り込むデータ。
+        confirmed: 利用者が確認した内容。省略すると、確認なしで保存する。
 
     Returns:
         実際に保存した変更の内容。
 
     Raises:
         InvalidDataError: 区間の長さが、保存済みの計測値と違う場合。
+        ReviewChangedError: 計算し直した内容が、確認した内容と違う場合。
     """
     with transaction(conn):
-        plan = plan_import(conn, data)
+        if confirmed is None:
+            plan = plan_import(conn, data)
+        else:
+            review = review_import(conn, data)
+            if review != confirmed:
+                raise ReviewChangedError(review)
+
+            plan = review.plan
+
         source_id = _ensure_source(conn, data)
         import_id = _insert_import(conn, source_id, data, plan)
         conn.executemany(
@@ -215,7 +292,7 @@ def _ensure_source(conn: sqlite3.Connection, data: ImportData) -> int | None:
 
     return conn.execute(
         "INSERT INTO sources (name, kind, interval_minutes) VALUES (?, ?, ?)",
-        (_SOURCE_NAMES[data.source_kind], data.source_kind, data.interval_minutes),
+        (SOURCE_LABELS[data.source_kind], data.source_kind, data.interval_minutes),
     ).lastrowid
 
 

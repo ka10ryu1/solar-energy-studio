@@ -4,10 +4,8 @@ import asyncio
 import gc
 import json
 import logging
-import re
 import threading
-import time
-from collections.abc import AsyncGenerator, Callable, Generator
+from collections.abc import AsyncGenerator, Generator
 from concurrent.futures import Future
 from contextlib import asynccontextmanager
 from typing import Any
@@ -16,7 +14,24 @@ import pytest
 from analytics_helpers import data, day, days, hours
 from gui_helpers import steady
 from nicegui import Client, ui
-from nicegui.testing import User, UserInteraction, user_simulation
+from nicegui.testing import User, user_simulation
+from page_helpers import (
+    Browser,
+    bar_count,
+    button,
+    button_texts,
+    chart_options,
+    choose,
+    demo_store,
+    is_pressed,
+    open_page,
+    ready,
+    see,
+    text_of,
+    wait_until,
+    warnings,
+    zoom_in_browser,
+)
 
 from solar_energy_studio.analytics.periods import ComparisonBase, Period, Unit
 from solar_energy_studio.analytics.totals import EnergyData
@@ -25,9 +40,7 @@ from solar_energy_studio.gui.page import create_root
 from solar_energy_studio.gui.view import DashboardView, build_view
 from solar_energy_studio.models import Reading
 from solar_energy_studio.storage.database import StorageError
-
-# 遅い PC や CI でも集計が終わる時間。早く終われば、待たずに次へ進む
-TIMEOUT_SECONDS = 20.0
+from solar_energy_studio.store import EnergyStore
 
 # anyio は NiceGUI の依存関係に含まれ、非同期のテストを実行する機能を持つ
 pytestmark = pytest.mark.anyio
@@ -46,38 +59,10 @@ def _skip_existing_objects_in_gc() -> Generator[None]:
     gc.unfreeze()
 
 
-def ready(values: EnergyData) -> Future[EnergyData]:
-    loaded: Future[EnergyData] = Future()
-    loaded.set_result(values)
-    return loaded
-
-
-class Browser:
-    """localStorage だけを持つ、ブラウザの代わり。"""
-
-    def __init__(self, saved: str | None = None) -> None:
-        self.saved = saved
-
-    def attach(self, user: User) -> None:
-        user.javascript_rules[re.compile(r"localStorage\.getItem\(.+\)")] = lambda _: self.saved
-        user.javascript_rules[re.compile(r'localStorage\.setItem\("[^"]+", (.+)\)')] = self._save
-
-    def _save(self, match: re.Match[str]) -> None:
-        self.saved = json.loads(match[1])
-
-
-@asynccontextmanager
-async def open_page(loaded: Future[EnergyData], browser: Browser | None = None) -> AsyncGenerator[User]:
-    async with user_simulation(create_root(loaded)) as user:
-        (browser or Browser()).attach(user)
-        await user.open("/")
-        yield user
-
-
 @asynccontextmanager
 async def open_dashboard(values: EnergyData, browser: Browser | None = None) -> AsyncGenerator[User]:
     """最初の集計結果が表示されるまで待つ。"""
-    async with open_page(ready(values), browser) as user:
+    async with open_page(ready(demo_store(values)), browser) as user:
         await see(user, "表示中の範囲（選んだ期間の全体）")
         yield user
 
@@ -90,90 +75,15 @@ def february_and_march() -> EnergyData:
     )
 
 
-async def wait_until(condition: Callable[[], object]) -> None:
-    """別のスレッドでの集計が終わり、画面に反映されるまで待つ。"""
-    deadline = time.monotonic() + TIMEOUT_SECONDS
-    while not condition():
-        assert time.monotonic() < deadline, "画面が、期待した状態になりませんでした"
-        await asyncio.sleep(0.01)
-
-
-async def see(user: User, target: str | type[ui.element]) -> None:
-    """文字か部品が現れるまで待つ。
-
-    標準の `should_see` は 0.1 秒おきに 3 回しか確かめず、PC の負荷が高いと集計に間に合わない。
-    """
-
-    def is_visible() -> bool:
-        try:
-            user.find(target)
-        except AssertionError:
-            return False
-
-        return True
-
-    try:
-        await wait_until(is_visible)
-    except AssertionError:
-        # 画面の内容を添えて失敗させる
-        user.find(target)
-
-
-def button(user: User, label: str) -> ui.button:
-    """文字か、読み上げ用の名前が label と一致する、表示中のボタンを返す。"""
-    buttons = user.find(ui.button).elements
-    (found,) = [item for item in buttons if label in (item.text, item.props.get("aria-label"))]
-    return found
-
-
-def button_texts(user: User) -> set[str]:
-    return {item.text for item in user.find(ui.button).elements}
-
-
-def is_pressed(user: User, label: str) -> bool:
-    return bool(button(user, label).props["aria-pressed"] == "true")
-
-
-def choose(user: User, label: str) -> None:
-    target = button(user, label)
-    assert target.enabled
-    UserInteraction(user, {target}, None).click()
-
-
-def text_of(user: User, marker: str) -> str:
-    (label,) = user.find(kind=ui.label, marker=marker).elements
-    return str(label.text)
-
-
-def chart_options(user: User) -> dict[str, Any]:
-    (chart,) = user.find(ui.echart).elements
-    return chart.options
-
-
-def bar_count(user: User) -> int:
-    return len(chart_options(user)["xAxis"][0]["data"])
-
-
 def sent_range(user: User) -> tuple[int, int] | None:
     """Python がグラフへ送った表示範囲を返す。ブラウザが持つ範囲を保たせる場合は None。"""
     zoom = chart_options(user)["dataZoom"][0]
     return (zoom["startValue"], zoom["endValue"]) if "startValue" in zoom else None
 
 
-def zoom_in_browser(user: User, first: int, last: int, epoch: int | None = None) -> None:
-    """first から last 番目の棒までを表示する拡大の通知を送る。"""
-    intervals = bar_count(user) - 1
-    args = [first / intervals * 100, last / intervals * 100, chart_options(user)["epoch"] if epoch is None else epoch]
-    user.find(ui.echart).trigger("chart:datazoom", args)
-
-
 def rows(user: User) -> list[dict[str, Any]]:
     (table,) = user.find(ui.table).elements
     return table.rows
-
-
-def warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
-    return [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
 
 
 async def test_first_view_is_month_by_day_compared_with_previous_year() -> None:
@@ -702,7 +612,7 @@ async def test_browser_without_answer_opens_default_view(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr("solar_energy_studio.gui.browser_storage._TIMEOUT_SECONDS", 0.01)
-    async with user_simulation(create_root(ready(february_and_march()))) as user:
+    async with user_simulation(create_root(ready(demo_store(february_and_march())))) as user:
         await user.open("/")
         await see(user, "発電量　2030/3/1〜3/31（31日間）")
 
@@ -719,27 +629,27 @@ async def test_whole_period_missing_is_not_shown_as_zero() -> None:
 
 @pytest.mark.parametrize("readings", [[], [Reading(day("2030/03/01").start, None, None, None, None)]])
 async def test_message_is_shown_without_data(readings: list[Reading]) -> None:
-    async with open_page(ready(data(readings))) as user:
+    async with open_page(ready(demo_store(data(readings)))) as user:
         await see(user, "表示できるデータがありません。")
-        await see(user, "架空データを表示中")
+        await user.should_not_see("架空データを表示中")
         await user.should_not_see(ui.echart)
 
 
 async def test_progress_is_shown_until_data_is_ready() -> None:
-    loaded: Future[EnergyData] = Future()
+    loaded: Future[EnergyStore] = Future()
     loaded.set_running_or_notify_cancel()
     async with open_page(loaded) as user:
         await see(user, "データを準備しています…")
         await see(user, ui.spinner)
 
-        loaded.set_result(february_and_march())
+        loaded.set_result(demo_store(february_and_march()))
 
         await see(user, "222.60 kWh")
         await user.should_not_see("データを準備しています…")
 
 
 async def test_load_failure_before_opening_shows_reason() -> None:
-    loaded: Future[EnergyData] = Future()
+    loaded: Future[EnergyStore] = Future()
     loaded.set_exception(StorageError("データの保存先の空き容量が足りません"))
     async with open_page(loaded) as user:
         await see(user, "データを準備できませんでした。データの保存先の空き容量が足りません。")
@@ -747,7 +657,7 @@ async def test_load_failure_before_opening_shows_reason() -> None:
 
 
 async def test_load_failure_while_waiting_does_not_leak_details(caplog: pytest.LogCaptureFixture) -> None:
-    loaded: Future[EnergyData] = Future()
+    loaded: Future[EnergyStore] = Future()
     loaded.set_running_or_notify_cancel()
     with caplog.at_level(logging.INFO):
         async with open_page(loaded) as user:
@@ -768,7 +678,7 @@ async def test_load_failure_while_waiting_does_not_leak_details(caplog: pytest.L
 @pytest.mark.parametrize("is_connected", [True, False])
 async def test_page_deleted_while_waiting_ends_quietly(caplog: pytest.LogCaptureFixture, is_connected: bool) -> None:
     """準備中に閉じた画面や、接続しない要求（curl など）で作られた画面は、片付けられた後に部品へ触れない。"""
-    loaded: Future[EnergyData] = Future()
+    loaded: Future[EnergyStore] = Future()
     loaded.set_running_or_notify_cancel()
     async with open_page(loaded) as user:
         await see(user, "データを準備しています…")
@@ -783,7 +693,7 @@ async def test_page_deleted_while_waiting_ends_quietly(caplog: pytest.LogCapture
 
         client.delete()
         await asyncio.sleep(0.05)
-        loaded.set_result(february_and_march())
+        loaded.set_result(demo_store(february_and_march()))
         await asyncio.sleep(0.05)
 
     assert warnings(caplog) == []

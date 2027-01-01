@@ -4,14 +4,18 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Future
 
-from nicegui import ui
+from nicegui import Event, ui
 
-from solar_energy_studio.analytics.totals import EnergyData
 from solar_energy_studio.gui.browser_storage import load_settings, save_settings
-from solar_energy_studio.gui.controls import CONTROLS_CSS
+from solar_energy_studio.gui.controls import CONTROLS_CSS, Choices
 from solar_energy_studio.gui.dashboard import Dashboard
+from solar_energy_studio.gui.export_menu import ExportMenu
+from solar_energy_studio.gui.import_dialog import ImportDialog
 from solar_energy_studio.gui.palette import build_css_variables
+from solar_energy_studio.gui.settings import Settings
 from solar_energy_studio.loading import describe_failure
+from solar_energy_studio.models import SOURCE_LABELS, SourceKind
+from solar_energy_studio.store import EnergyStore, LoadedSource
 
 _CSS = """
 body { background: var(--ses-surface); color: var(--ses-text); }
@@ -29,17 +33,25 @@ body { background: var(--ses-surface); color: var(--ses-text); }
 .ses-date { width: 8.75rem; }
 .ses-note { min-height: 1rem; }
 .ses-table td { font-variant-numeric: tabular-nums; }
+.ses-dialog { max-width: 36rem; background: var(--ses-surface); color: var(--ses-text); }
+.ses-facts { display: grid; grid-template-columns: minmax(6rem, auto) 1fr; gap: 4px 16px; margin: 0; }
+.ses-facts dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.ses-caution { border-left: 4px solid currentColor; padding-left: 8px; }
+.ses-problems { max-height: 40vh; overflow-y: auto; flex-wrap: nowrap; }
 """
 
 
-def create_root(loaded: Future[EnergyData]) -> Callable[[], Awaitable[None]]:
+def create_root(loaded: Future[EnergyStore]) -> Callable[[], Awaitable[None]]:
     """ブラウザが開くたびに画面を作る関数を返す。データの準備が終わっていなければ、終わるまで処理中と表示する。"""
+    # 取り込みで集計元が変わったことを、開いているすべての画面に知らせる
+    data_changed: Event[[]] = Event()
 
     async def root() -> None:
         ui.add_css(build_css_variables() + _CSS + CONTROLS_CSS)
         ui.on_exception(_notify_error)
         with ui.row().classes("w-full items-center gap-x-4 gap-y-1") as header:
-            ui.label("架空データを表示中").classes("ses-badge")
+            badge = ui.label().classes("ses-badge").mark("source")
+            badge.set_visibility(False)
             ui.label("Solar Energy Studio").classes("text-lg font-bold max-sm:hidden")
 
         client = ui.context.client
@@ -69,8 +81,8 @@ def create_root(loaded: Future[EnergyData]) -> Callable[[], Awaitable[None]]:
             ui.label("アプリを終了します。原因を取り除いてから、起動し直してください。")
             return
 
-        data = loaded.result()
-        if data.period is None:
+        store = loaded.result()
+        if not store.sources:
             ui.label("表示できるデータがありません。")
             return
 
@@ -78,10 +90,60 @@ def create_root(loaded: Future[EnergyData]) -> Callable[[], Awaitable[None]]:
         if client.is_deleted:
             return
 
-        dashboard = Dashboard(data, data.period, settings, header, lambda changed: save_settings(client, changed))
-        await dashboard.draw()
+        screen = _Screen(store, settings, header, badge, data_changed)
+        await screen.draw()
 
     return root
+
+
+class _Screen:
+    """表示する計測元の選択と、取り込み・書き出しを、ダッシュボードにつなぐ。"""
+
+    def __init__(
+        self, store: EnergyStore, settings: Settings, header: ui.row, badge: ui.label, data_changed: Event[[]]
+    ) -> None:
+        self._store = store
+        self._data_changed = data_changed
+        # 利用者が選んだか、取り込んだ計測元。なければ、実データを優先して表示する
+        self._chosen: SourceKind | None = None
+        client = ui.context.client
+        importing = ImportDialog(store, self._on_saved)
+        with header:
+            self._kinds = Choices(SOURCE_LABELS, self._select)
+            with ui.row().classes("gap-1"):
+                ui.button("取り込み", color=None, on_click=importing.open).props("dense outline").classes("ses-button")
+                ExportMenu(store, lambda: (self._dashboard.source, self._dashboard.scope))
+
+        source = self._find_source()
+        self._dashboard = Dashboard(source, settings, header, badge, lambda changed: save_settings(client, changed))
+        data_changed.subscribe(self._refresh)
+
+    async def draw(self) -> None:
+        """最初の集計結果を表示する。"""
+        await self._dashboard.draw()
+
+    def _find_source(self) -> LoadedSource:
+        """表示する計測元を決め、選択のボタンに反映する。選べるのは、表示できる値があるものだけにする。"""
+        sources = self._store.sources
+        kind = self._chosen if self._chosen in sources else next(iter(sources))
+        self._kinds.show(kind)
+        self._kinds.set_visibility(len(sources) > 1)
+        return sources[kind]
+
+    async def _select(self, kind: SourceKind) -> None:
+        self._chosen = kind
+        await self._refresh()
+
+    def _on_saved(self, kind: SourceKind) -> None:
+        # 取り込んだ画面では、結果がすぐ見えるように、取り込んだ計測元を表示する
+        self._chosen = kind
+        self._data_changed.emit()
+
+    async def _refresh(self) -> None:
+        """表示する計測元を決め直し、変わっていれば描き直す。"""
+        source = self._find_source()
+        if source != self._dashboard.source:
+            await self._dashboard.change_source(source)
 
 
 def _notify_error() -> None:

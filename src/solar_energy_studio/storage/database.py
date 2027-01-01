@@ -74,7 +74,15 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
 
 
 class StorageError(RuntimeError):
-    """DB を安全に使えない状態。メッセージは利用者向けで、パスを含めない。"""
+    """DB を安全に使えない状態。メッセージは利用者向けで、パスを含めない。
+
+    Attributes:
+        reason: ログに書く、英語の理由の名前。パスや値を含めない。元の例外をつなげた場合は、そちらで分かるため None。
+    """
+
+    def __init__(self, message: str, reason: str | None = None) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 @contextmanager
@@ -99,6 +107,15 @@ def open_database(path: Path) -> Generator[sqlite3.Connection]:
 
 
 @contextmanager
+def describing_errors() -> Generator[None]:
+    """ブロック内での DB の読み書きの失敗を、利用者向けの理由を付けた StorageError に変える。"""
+    try:
+        yield
+    except sqlite3.Error as error:
+        raise StorageError(_describe_error(error)) from error
+
+
+@contextmanager
 def transaction(conn: sqlite3.Connection) -> Generator[None]:
     """ブロック内の変更を 1 つのトランザクションにまとめる。例外が起きたら、すべて取り消す。"""
     conn.execute("BEGIN IMMEDIATE")
@@ -113,12 +130,26 @@ def transaction(conn: sqlite3.Connection) -> Generator[None]:
         raise
 
 
+def _describe_error(error: sqlite3.Error) -> str:
+    # sqlite3 モジュール自身が出す例外には、SQLite のエラー番号がない。下位 8 ビットが大まかな種類を表す
+    match getattr(error, "sqlite_errorcode", 0) & 0xFF:
+        case sqlite3.SQLITE_FULL:
+            return "データの保存先の空き容量が足りません"
+        case sqlite3.SQLITE_READONLY:
+            return (
+                "DB に書き込めません。DB のファイルと保存先のフォルダが、読み取り専用になっていないか確かめてください"
+            )
+        case _:
+            return "DB を読み書きできませんでした。ほかの処理が使用中か、保存先に問題がある可能性があります"
+
+
 def _connect(path: Path) -> sqlite3.Connection:
     # Windows の UNC パス（\\server\share）は、SQLite の URI では開けず、_check_application で失敗する。
     # ファイルのロックも当てにできない場所なので、理由が分かるエラーで先に断る
     if path.drive.startswith("\\\\"):
         raise StorageError(
-            "ネットワーク上のフォルダには DB を置けません。保存先に、この PC の中のフォルダを指定してください"
+            "ネットワーク上のフォルダには DB を置けません。保存先に、この PC の中のフォルダを指定してください",
+            "network_folder",
         )
 
     try:
@@ -133,7 +164,8 @@ def _connect(path: Path) -> sqlite3.Connection:
 
     except OSError as error:
         # OSError のメッセージにはパスが入るため、元の例外をつなげない
-        raise StorageError(f"データの保存先を読み書きできません（{type(error).__name__}）") from None
+        name = type(error).__name__
+        raise StorageError(f"データの保存先を読み書きできません（{name}）", name) from None
     except sqlite3.OperationalError as error:
         raise StorageError("DB を開けません。ほかの処理が使用中か、保存先を読み書きできない可能性があります") from error
     except sqlite3.DatabaseError as error:
@@ -164,14 +196,14 @@ def _check_application(path: Path) -> None:
 def _check_application_id(conn: sqlite3.Connection) -> None:
     # 作成の途中で止まると、空のファイルが残る。新しい DB として扱う
     if _read_pragma(conn, "page_count") > 0 and _read_pragma(conn, "application_id") != APPLICATION_ID:
-        raise StorageError("このアプリの DB ではありません")
+        raise StorageError("このアプリの DB ではありません", "another_application")
 
 
 def _prepare(conn: sqlite3.Connection, path: Path) -> None:
     _check_application_id(conn)
     version = _read_supported_version(conn)
     if conn.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-        raise StorageError("DB が壊れています")
+        raise StorageError("DB が壊れています", "integrity_check")
 
     if version < len(MIGRATIONS):
         _migrate(conn, path)
@@ -183,7 +215,8 @@ def _read_supported_version(conn: sqlite3.Connection) -> int:
     version = _read_pragma(conn, "user_version")
     if not 0 <= version <= len(MIGRATIONS):
         raise StorageError(
-            f"DB の版（{version}）に、このアプリ（{len(MIGRATIONS)} まで）が対応していません。アプリを更新してください"
+            f"DB の版（{version}）に、このアプリ（{len(MIGRATIONS)} まで）が対応していません。アプリを更新してください",
+            "unsupported_version",
         )
 
     return version
@@ -207,7 +240,9 @@ def _migrate(conn: sqlite3.Connection, path: Path) -> None:
                     conn.execute(statement)
 
             if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
-                raise StorageError("DB の更新に失敗しました（参照の不整合）。元のデータは変わっていません")
+                raise StorageError(
+                    "DB の更新に失敗しました（参照の不整合）。元のデータは変わっていません", "foreign_key_check"
+                )
 
             conn.execute(f"PRAGMA user_version = {len(MIGRATIONS)}")
     except sqlite3.Error as error:

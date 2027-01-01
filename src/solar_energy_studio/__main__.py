@@ -6,13 +6,14 @@ from concurrent.futures import Future
 from datetime import datetime, timedelta
 
 from nicegui import app, ui
+from starlette.formparsers import MultiPartParser
 
-from solar_energy_studio.analytics.totals import EnergyData
-from solar_energy_studio.config import load_app_config, load_env_file
+from solar_energy_studio.config import MAX_IMPORT_BYTES, load_app_config, load_env_file
 from solar_energy_studio.gui.page import create_root
-from solar_energy_studio.loading import describe_failure, start_loading
+from solar_energy_studio.loading import describe_failure, name_cause, start_loading
 from solar_energy_studio.models import JST
 from solar_energy_studio.storage.database import StorageError
+from solar_energy_studio.store import EnergyStore
 
 # 起動した PC からだけ開けるようにする。NiceGUI の既定では、LAN 内のほかの端末からも開ける
 HOST = "127.0.0.1"
@@ -50,19 +51,22 @@ def main() -> int:
     return exit_code
 
 
-def _stop_server_on_failure(loaded: Future[EnergyData]) -> None:
+def _stop_server_on_failure(loaded: Future[EnergyStore]) -> None:
     if loaded.exception() is not None:
         # シグナルを使わない止め方なので、OS による違いを考えなくてよい
         app.shutdown()
 
 
 def _report_failure(error: BaseException) -> int:
-    logger.error("startup failed: error=%s", type(error.__cause__ or error).__name__)
+    logger.error("startup failed: error=%s", name_cause(error))
     sys.stderr.write(f"起動できませんでした。{describe_failure(error)}\n")
     return 1
 
 
-def _run_server(loaded: Future[EnergyData]) -> int:
+def _run_server(loaded: Future[EnergyStore]) -> int:
+    # 既定では、1 MB を超えるファイルを受け取ると、OS の一時フォルダに写しを作る。アプリが強制終了すると残るため、
+    # 取り込める大きさまではメモリに置く
+    MultiPartParser.spool_max_size = MAX_IMPORT_BYTES
     logger.info("server starting: url=http://%s:%d/", HOST, PORT)
     try:
         ui.run(

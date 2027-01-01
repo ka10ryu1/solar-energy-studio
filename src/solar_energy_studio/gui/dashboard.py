@@ -10,13 +10,13 @@ from nicegui.events import GenericEventArguments, ValueChangeEventArguments
 
 from solar_energy_studio.analytics.metrics import available_windows
 from solar_energy_studio.analytics.periods import ComparisonBase, Period, Span, Unit
-from solar_energy_studio.analytics.totals import EnergyData
+from solar_energy_studio.config import FIRST_DATE, LAST_DATE
 from solar_energy_studio.gui.chart import CHART_HEIGHT, build_chart, build_zoom_handler, set_visible_bars
 from solar_energy_studio.gui.controls import Choices
 from solar_energy_studio.gui.palette import LINE_STYLES, css_variable
 from solar_energy_studio.gui.scope import MAX_LABELED_BARS, Scope, count_bars, resolve_scope
 from solar_energy_studio.gui.selection import ITEMS, Shown
-from solar_energy_studio.gui.settings import FIRST_DATE, LAST_DATE, Settings, days_of, parse_custom_period
+from solar_energy_studio.gui.settings import Settings, days_of, parse_custom_period
 from solar_energy_studio.gui.summary import Figure, build_summary, build_visible_range
 from solar_energy_studio.gui.table import PERIOD_COLUMN, build_table
 from solar_energy_studio.gui.text import (
@@ -32,7 +32,8 @@ from solar_energy_studio.gui.text import (
 )
 from solar_energy_studio.gui.view import DashboardView, build_view, total_items
 from solar_energy_studio.gui.zoom import bars_from_percent, bars_from_period, parse_zoom, period_of_bars
-from solar_energy_studio.models import Item
+from solar_energy_studio.models import SOURCE_LABELS, Item
+from solar_energy_studio.store import LoadedSource
 
 # 拡大の操作中は、この間隔ごとに、最初と最後の通知だけを受け取って、表示中の範囲の合計を更新する
 _ZOOM_INTERVAL_SECONDS = 0.2
@@ -45,6 +46,7 @@ _ROWS_PER_PAGE = 100
 class _Request:
     """グラフか数値一覧の内容を決めるもの。これが変わったときだけ描き直す。"""
 
+    source: LoadedSource
     scope: Scope
     shown: Shown
     is_dark: bool
@@ -69,28 +71,28 @@ class Dashboard:
 
     def __init__(
         self,
-        data: EnergyData,
-        data_period: Period,
+        source: LoadedSource,
         settings: Settings,
         header: ui.row,
+        badge: ui.label,
         on_settings_change: Callable[[Settings], None],
     ) -> None:
         """部品を並べる。集計結果は `draw` で表示する。
 
         Args:
-            data: 集計元のデータ。
-            data_period: データの範囲。
+            source: 最初に表示する計測元。
             settings: 最初の表示設定。
             header: 明暗の切り替えを加える、画面の一番上の行。
+            badge: どの計測元を表示中かを書く部品。
             on_settings_change: 表示設定が変わるたびに呼ばれる関数。
         """
-        self._data = data
-        self._data_period = data_period
+        self._source = source
+        self._badge = badge
         self._settings = settings
         self._on_settings_change = on_settings_change
         self._client = ui.context.client
         self._steps_back = 0
-        self._scope = resolve_scope(data_period, settings)
+        self._scope = resolve_scope(source.period, settings)
 
         # 利用者が拡大した範囲。集計単位の長さで広げる前の範囲を覚え、単位を戻したときに元の範囲に戻す
         self._zoom: Period | None = None
@@ -115,6 +117,24 @@ class Dashboard:
         self._build_table()
         self._show_controls()
 
+    @property
+    def source(self) -> LoadedSource:
+        """選んだ計測元。"""
+        return self._source
+
+    @property
+    def scope(self) -> Scope:
+        """選んだ期間と集計単位。"""
+        return self._scope
+
+    async def change_source(self, source: LoadedSource) -> None:
+        """計測元か、そのデータを替え、同じ設定で最新の期間を表示する。"""
+        self._source = source
+        # 前のデータの集計結果を使い回さない
+        self._view = None
+        self._steps_back = 0
+        await self._show_whole()
+
     async def draw(self) -> None:
         """今の選択に合わせて、集計結果を表示する。
 
@@ -134,6 +154,9 @@ class Dashboard:
                     return
 
                 if request == self._request():
+                    # 集計を待つ間は前の計測元の値が残るため、値と一緒に書き換える
+                    self._badge.set_text(f"{SOURCE_LABELS[request.source.kind]}を表示中")
+                    self._badge.set_visibility(True)
                     self._show(drawing)
                     self._drawn = request
         finally:
@@ -142,6 +165,7 @@ class Dashboard:
     def _request(self) -> _Request:
         settings, unit = self._settings, self._scope.unit
         return _Request(
+            self._source,
             self._scope,
             Shown(settings.items, settings.windows[unit]),
             settings.is_dark,
@@ -152,7 +176,7 @@ class Dashboard:
         )
 
     async def _compute(self, request: _Request) -> _Drawing:
-        computing = asyncio.ensure_future(asyncio.to_thread(_build_drawing, self._data, self._view, request))
+        computing = asyncio.ensure_future(asyncio.to_thread(_build_drawing, self._view, request))
         await asyncio.wait([computing], timeout=_PROGRESS_DELAY_SECONDS)
         if not computing.done() and not self._client.is_deleted:
             self._progress.set_visibility(True)
@@ -281,7 +305,7 @@ class Dashboard:
         if resets_range:
             self._epoch += 1
 
-        self._scope = resolve_scope(self._data_period, self._settings, self._steps_back)
+        self._scope = resolve_scope(self._source.period, self._settings, self._steps_back)
         self._show_controls()
         await self.draw()
 
@@ -426,7 +450,7 @@ class Dashboard:
     def _show_visible_range(self, view: DashboardView) -> None:
         bars = bars_from_period(view.unit_periods, self._zoom)
         period = period_of_bars(view.unit_periods, bars, view.period)
-        visible = build_visible_range(period, view.period, total_items(self._data, period))
+        visible = build_visible_range(period, view.period, total_items(self._source.data, period))
         self._visible_state.set_text(visible.state)
         self._visible_period.set_text(visible.period)
         self._reset.set_enabled(self._zoom is not None)
@@ -474,12 +498,12 @@ class Dashboard:
         self._chart = chart
 
 
-def _build_drawing(data: EnergyData, view: DashboardView | None, request: _Request) -> _Drawing:
+def _build_drawing(view: DashboardView | None, request: _Request) -> _Drawing:
     """描く内容を作る。別のスレッドで動くため、部品には触れない。"""
     scope = request.scope
     base = None if view is None or view.comparison is None else view.comparison[0]
     if view is None or (view.period, view.unit, base) != (scope.period, scope.unit, scope.base):
-        view = build_view(data, scope.period, scope.unit, scope.base)
+        view = build_view(request.source.data, scope.period, scope.unit, scope.base)
 
     if request.is_table:
         bars = bars_from_period(view.unit_periods, request.table_zoom)
