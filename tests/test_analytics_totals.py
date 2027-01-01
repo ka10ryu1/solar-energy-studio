@@ -191,6 +191,25 @@ def test_charge_and_discharge_are_estimated_per_interval() -> None:
     assert not isinstance(source.total(GENERATION, day("2030/01/01")).item, EstimatedItem)
 
 
+@pytest.mark.parametrize(
+    ("net", "charge", "discharge"),
+    [(-21, 0, 21), (-20, 0, 0), (-1, 0, 0), (0, 0, 0), (1, 0, 0), (20, 0, 0), (21, 21, 0)],
+)
+def test_difference_within_rounding_error_is_zero(net: int, charge: int, discharge: int) -> None:
+    # 夜間に買った分と消費の差が、正味の充放電になる
+    source = data([reading(("2030/01/01 22:00", 0, 500, 0, 500 + net))])
+
+    assert counts(source.total(CHARGE, day("2030/01/01"))) == (charge, 1, 1, 24)
+    assert counts(source.total(DISCHARGE, day("2030/01/01"))) == (discharge, 1, 1, 24)
+
+
+def test_small_differences_are_ignored_per_interval() -> None:
+    """合計してから 0 とみなすかを決めると、小さな差も積み重なって充電に見える。"""
+    source = data([reading((f"2030/01/01 {hour:02}:00", 0, 500, 0, 520)) for hour in range(6)])
+
+    assert source.total(CHARGE, day("2030/01/01")).total_wh == 0
+
+
 @pytest.mark.parametrize("missing", range(4))
 def test_estimate_requires_all_four_items(missing: int) -> None:
     values: list[int | None] = [3000, 500, 1000, 0]

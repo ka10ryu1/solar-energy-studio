@@ -113,7 +113,12 @@ def test_mean_is_between_minimum_and_maximum(rows: list[Reading], item: EnergyIt
 
 @given(rows=readings(), period=periods())
 def test_estimates_balance_with_measured_items(rows: list[Reading], period: Period) -> None:
-    complete = [row for row in rows if None not in (row.generation_wh, row.consumption_wh, row.sell_wh, row.buy_wh)]
+    # 0 とみなす小さな差が出ないよう、100 Wh 単位の値にする
+    complete = [
+        Reading(row.start_at, *(Wh(value * 100) for value in values if value is not None))
+        for row in rows
+        if None not in (values := (row.generation_wh, row.consumption_wh, row.sell_wh, row.buy_wh))
+    ]
     source = EnergyData(complete, 60)
     generation, consumption, sell, buy, charge, discharge = (
         source.total(item, period).total_wh or 0 for item in (*Item, *EstimatedItem)
