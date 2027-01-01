@@ -143,7 +143,9 @@ class ImportDialog:
     def _show_picker(self) -> None:
         self._clear()
         with self._body:
-            ui.label("このアプリで書き出した「計測値」の CSV か、同じ形式の CSV を選んでください。").classes("text-sm")
+            ui.label(
+                "メーカーのアプリで書き出した CSV か、このアプリで書き出した「計測値」の CSV を選んでください。"
+            ).classes("text-sm")
             self._upload = (
                 ui.upload(
                     label="CSV ファイル",

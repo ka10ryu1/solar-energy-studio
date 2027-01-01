@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from analytics_helpers import days
+from csv_helpers import manufacturer_file
 from gui_helpers import steady
 from nicegui import ui
 from nicegui.testing import User, UserInteraction
@@ -20,6 +21,7 @@ from page_helpers import (
     Browser,
     button,
     button_texts,
+    chart_options,
     choose,
     is_pressed,
     open_page,
@@ -158,6 +160,46 @@ async def test_file_is_confirmed_then_saved_and_shown(store: EnergyStore, path: 
     # 開き直すと、実データを表示する
     async with open_screen(store) as user:
         await see(user, "実データを表示中")
+
+
+async def test_manufacturer_file_is_shown_as_actual_data_with_estimates(store: EnergyStore) -> None:
+    content = manufacturer_file(
+        "2024/01/01 10:00,3.00,0.50,1.00,0.00",
+        "2024/01/01 11:00,3.20,0.60,2.60,0.00",
+        "2024/01/01 20:00,0.00,0.80,0.00,0.10",
+    )
+    async with open_screen(store) as user:
+        await upload(user, content, modified_at=jst("2024/02/03 04:05"))
+        await see(user, "取り込む")
+        assert [fact(user, name) for name in ("取り込み先", "期間", "計測値の行")] == [
+            "実データ",
+            "2024/1/1 10:00〜21:00",
+            "3 行（60 分ごと）",
+        ]
+        await user.should_not_see(kind=ui.label, marker="caution")
+
+        choose(user, "取り込む")
+
+        await see(user, "実データを表示中")
+        choose(user, "閉じる")
+        choose(user, "1日")
+        await wait_until(lambda: len(chart_options(user)["xAxis"][0]["data"]) == 24)
+        option = chart_options(user)
+        texts = {series["name"]: [bar.get("text") for bar in series["data"]] for series in option["series"]}
+        # 10:00 は 1.50 kWh の充電、11:00 は 0、20:00 は 0.70 kWh の放電
+        assert [texts["充電（推計）"][hour] for hour in (10, 11, 20)] == ["1.50 kWh", "0 kWh", "0 kWh"]
+        assert [texts["放電（推計）"][hour] for hour in (10, 11, 20)] == ["0 kWh", "0 kWh", "0.70 kWh"]
+        assert option["title"][2]["text"] == "充電 ↑・放電 ↓（kWh、推計）"
+
+
+async def test_changed_manufacturer_header_is_explained(store: EnergyStore, path: Path) -> None:
+    async with open_screen(store) as user:
+        await upload(user, manufacturer_file(header="データ日時,発電量(kwh),消費量(kwh),売電量(kwh)"))
+
+        await see(user, "取り込めませんでした。保存済みのデータは変わっていません。")
+        (reason,) = notes(user, "problem")
+        assert reason.startswith("見出しに、必要な列がありません：買電量(kwh)")
+        assert import_count(path, ACTUAL) == 0
 
 
 async def test_cancel_saves_nothing(store: EnergyStore, path: Path) -> None:

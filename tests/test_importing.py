@@ -10,6 +10,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from csv_helpers import manufacturer_file
 from storage_helpers import Row, import_data, jst, reading, to_rows
 
 from solar_energy_studio.analytics.totals import EnergyData
@@ -108,6 +109,58 @@ def test_same_file_twice_is_not_counted_twice(store: EnergyStore) -> None:
 
     source = store.sources[ACTUAL]
     assert source.data.total(Item.CONSUMPTION, source.period).total_wh == 1100
+
+
+NIGHT = "2030/01/01 20:00,0.00,0.80,0.00,0.10"
+
+
+def test_manufacturer_files_are_imported_without_double_counting(store: EnergyStore, path: Path) -> None:
+    first = manufacturer_file("2030/01/01 10:00,3.00,0.50,1.00,0.00", "2030/01/01 11:00,3.20,0.60,2.60,0.00", NIGHT)
+    # 11:00 と 20:00 が重なり、11:00 の発電だけが直っている
+    second = manufacturer_file(NIGHT, "2030/01/01 21:00,0.00,,0.00,0.10", "2030/01/01 11:00,3.10,0.60,2.60,0.00")
+    assert counts(save(store, first, TIMES["old"])) == (3, 0, 0, 0)
+    assert counts(save(store, second, TIMES["new"])) == (1, 1, 1, 0)
+
+    assert to_rows(store.read_all(ACTUAL)) == [
+        ("2030/01/01 10:00", 3000, 500, 1000, 0),
+        ("2030/01/01 11:00", 3100, 600, 2600, 0),
+        ("2030/01/01 20:00", 0, 800, 0, 100),
+        ("2030/01/01 21:00", 0, None, 0, 100),
+    ]
+    source = store.sources[ACTUAL]
+    # 欠損は、行の抜けた 8 時間と、空欄の 1 時間
+    consumption = source.data.total(Item.CONSUMPTION, source.period)
+    assert (consumption.total_wh, consumption.missing_intervals) == (1900, 9)
+    assert list(store.sources) == [ACTUAL]
+
+    # 古いファイルを取り込み直すと、値が戻ることを知らせる
+    assert check(store, first, TIMES["old"]).review.cautions == {Caution.SAME_FILE, Caution.OLDER_FILE}
+    with open_database(path) as conn:
+        assert [record.format for record in list_imports(conn, ACTUAL)] == ["manufacturer"] * 2
+
+
+@pytest.mark.parametrize("is_manufacturer_first", [True, False])
+def test_same_hours_in_both_formats_are_not_counted_twice(store: EnergyStore, is_manufacturer_first: bool) -> None:
+    files = [
+        manufacturer_file("2030/01/01 10:00,3.00,0.50,1.00,0.00", "2030/01/01 11:00,,0.60,,0.00"),
+        file_of(*BASE),
+    ]
+    first, second = files if is_manufacturer_first else reversed(files)
+
+    assert counts(save(store, first)) == (2, 0, 0, 0)
+    assert counts(save(store, second)) == (0, 0, 0, 0)
+
+    assert to_rows(store.read_all(ACTUAL)) == BASE
+
+
+def test_manufacturer_file_is_not_mixed_with_half_hourly_data(store: EnergyStore, path: Path) -> None:
+    save(store, write_readings(ACTUAL, 30, [reading(row) for row in BASE]))
+    before = dump(path)
+
+    with pytest.raises(InvalidDataError, match="区間の長さ"):
+        check(store, manufacturer_file(NIGHT))
+
+    assert dump(path) == before
 
 
 def test_saved_data_replaces_loaded_data_of_same_kind_only(store: EnergyStore) -> None:

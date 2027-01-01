@@ -5,11 +5,11 @@
 
 import re
 from collections.abc import Iterable, Sequence
-from datetime import datetime
 
 from solar_energy_studio.csv_files.content import CsvContent, Problems, file_error
-from solar_energy_studio.csv_files.values import encode_csv, format_datetime, format_wh, parse_datetime, parse_wh
-from solar_energy_studio.models import SOURCE_LABELS, Item, Reading, SourceKind, Wh
+from solar_energy_studio.csv_files.rows import RowReader
+from solar_energy_studio.csv_files.values import encode_csv, format_datetime, format_wh
+from solar_energy_studio.models import SOURCE_LABELS, Item, Reading, SourceKind
 
 FORMAT = "standard"
 
@@ -48,7 +48,7 @@ def read_rows(rows: Iterable[tuple[int, Sequence[str]]], problems: Problems) -> 
     Raises:
         CsvError: 誤りが 1 つでもある場合や、行がない場合。
     """
-    reader = _RowReader(problems)
+    reader = _StandardRowReader(problems)
     readings = [reading for line, row in rows if (reading := reader.read(line, row)) is not None]
     problems.raise_if_any()
     if reader.kind is None or reader.minutes is None:
@@ -57,33 +57,24 @@ def read_rows(rows: Iterable[tuple[int, Sequence[str]]], problems: Problems) -> 
     return CsvContent(FORMAT, reader.kind, reader.minutes, tuple(readings))
 
 
-class _RowReader:
-    """行を順に読み取り、前の行との食い違いも調べる。"""
+class _StandardRowReader:
+    """行を順に読み取る。計測元と区間の長さは、前の行との食い違いも調べる。"""
 
     def __init__(self, problems: Problems) -> None:
         self.kind: SourceKind | None = None
         self.minutes: int | None = None
         self._problems = problems
-        self._lines: dict[datetime, int] = {}
+        self._rows = RowReader(problems, HEADER, _START, tuple(_ITEMS.values()))
 
     def read(self, line: int, row: Sequence[str]) -> Reading | None:
         """1 行を読み取る。誤りがあれば一覧に加え、None を返すことがある。"""
-        if len(row) != len(HEADER):
-            self._problems.add(line, f"列の数が違います（{len(HEADER)} 列のところ、{len(row)} 列）")
+        if not self._rows.has_all_columns(line, row):
             return None
 
         kind, start, minutes, *energies = row
         self._read_kind(line, kind)
         self._read_minutes(line, minutes)
-        start_at = self._read_start(line, start)
-        values: list[Wh | None] = []
-        for name, energy in zip(_ITEMS.values(), energies, strict=True):
-            try:
-                values.append(parse_wh(energy))
-            except ValueError as error:
-                self._problems.add(line, f"{name}：{error}")
-
-        return Reading(start_at, *values) if start_at is not None and len(values) == len(_ITEMS) else None
+        return self._rows.read(line, start, energies, self.minutes)
 
     def _read_kind(self, line: int, text: str) -> None:
         kind = _KINDS.get(text)
@@ -102,19 +93,3 @@ class _RowReader:
             self.minutes = minutes
         elif minutes != self.minutes:
             self._problems.add(line, f"{_INTERVAL}：前の行と違う長さが混ざっています")
-
-    def _read_start(self, line: int, text: str) -> datetime | None:
-        try:
-            start_at = parse_datetime(text)
-        except ValueError as error:
-            self._problems.add(line, f"{_START}：{error}")
-            return None
-
-        if self.minutes is not None and start_at.minute % self.minutes:
-            self._problems.add(line, f"{_START}：区間の長さ（{self.minutes} 分）の区切りに合っていません")
-
-        first_line = self._lines.setdefault(start_at, line)
-        if first_line != line:
-            self._problems.add(line, f"{_START}：{first_line} 行目と同じ日時です")
-
-        return start_at
