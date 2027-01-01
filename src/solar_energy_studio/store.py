@@ -65,6 +65,11 @@ class EnergyStore:
             if (data := self._loaded.get(kind)) is not None and data.period is not None
         }
 
+    @property
+    def is_saving(self) -> bool:
+        """取り込みを保存している途中か。"""
+        return self._saving.locked()
+
     def review(self, data: ImportData) -> ImportReview:
         """取り込むと何が変わるかと、注意することを調べる。DB は変更しない。
 

@@ -1,14 +1,10 @@
 """別の Web サイトからの接続を断る処理のテスト。アプリを実際に起動し、ブラウザが送る形の要求を直接送って確かめる。"""
 
 import asyncio
-import base64
 import http.client
 import logging
-import subprocess
-import sys
 import time
-from collections.abc import Generator, Iterator
-from contextlib import contextmanager
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,31 +12,14 @@ from typing import Any
 import nicegui
 import pytest
 from page_helpers import warnings
-from server_helpers import free_port, server_environment
+from server_helpers import HANDSHAKE, SOCKET_IO, run_app
 
 from solar_energy_studio.request_guard import RequestGuard
 
-# アップロードの受け口は、取り込みの画面を初めて開いたときに登録される。画面を開かずに試すため、先に読み込む
-RUN_APP = """
-import sys
-from pathlib import Path
-import nicegui.elements.upload
-from solar_energy_studio import __main__ as app, config
-
-config.PROJECT_ROOT = Path(sys.argv[1])
-app.PORT = int(sys.argv[2])
-sys.exit(app.main())
-"""
-SOCKET_IO = "/_nicegui_ws/socket.io/?EIO=4&transport="
-HANDSHAKE = {
-    "Connection": "Upgrade",
-    "Upgrade": "websocket",
-    "Sec-WebSocket-Version": "13",
-    "Sec-WebSocket-Key": base64.b64encode(b"the sample nonce").decode(),
-}
 STATIC_FILE = f"/_nicegui/{nicegui.__version__}/static/nicegui.js"
 ENTRIES: dict[str, tuple[str, str, dict[str, str]]] = {
     "page": ("GET", "/", {}),
+    "status": ("GET", "/ses-status", {}),
     "static": ("GET", STATIC_FILE, {}),
     "polling": ("GET", SOCKET_IO + "polling", {}),
     "websocket": ("GET", SOCKET_IO + "websocket", HANDSHAKE),
@@ -49,6 +28,7 @@ ENTRIES: dict[str, tuple[str, str, dict[str, str]]] = {
 # 通した要求への、それぞれの入口に固有の応答。入口がないと、NiceGUI は代わりに画面を 200 で返すため、本文でも見分ける
 ACCEPTED = {
     "page": (200, b"<title>Solar Energy Studio</title>"),
+    "status": (200, b'{"app":"solar-energy-studio"}'),
     "static": (200, b"window.socket = io("),
     "polling": (200, b'0{"sid":'),
     "websocket": (101, b""),
@@ -71,7 +51,6 @@ class Server:
     """起動したアプリ。"""
 
     port: int
-    log_path: Path
 
     def send(self, entry: str, hosts: tuple[str, ...], origins: tuple[str, ...] = (), path: str | None = None) -> Reply:
         """Host と Origin を指定した数だけ付けて送る。`{port}` は、アプリのポートに置き換える。"""
@@ -95,41 +74,8 @@ class Server:
 
 @pytest.fixture(scope="module")
 def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Server]:
-    with run_server(tmp_path_factory.mktemp("server")) as started:
-        yield started
-
-
-@contextmanager
-def run_server(root: Path) -> Generator[Server]:
-    started = Server(free_port(), root / "server.log")
-    with (
-        started.log_path.open("w", encoding="utf-8") as log,
-        subprocess.Popen(  # noqa: S603  このファイルで決めたコマンドだけを実行する
-            [sys.executable, "-c", RUN_APP, str(root), str(started.port)],
-            env=server_environment() | {"SES_DATA_DIR": str(root / "data")},
-            cwd=root,
-            stdout=log,
-            stderr=log,
-        ) as process,
-    ):
-        try:
-            _wait_until_started(started, process)
-            yield started
-        finally:
-            process.kill()
-
-
-def _wait_until_started(server: Server, process: subprocess.Popen[bytes]) -> None:
-    deadline = time.monotonic() + 60
-    while True:
-        try:
-            server.send("page", ("127.0.0.1:{port}",))
-        except ConnectionError:
-            assert process.poll() is None, server.log_path.read_text(encoding="utf-8")
-            assert time.monotonic() < deadline, "サーバーが起動しませんでした"
-            time.sleep(0.05)
-        else:
-            return
+    with run_app(tmp_path_factory.mktemp("server")) as started:
+        yield Server(started.port)
 
 
 @pytest.mark.parametrize("entry", ENTRIES)
@@ -188,7 +134,7 @@ def test_missing_or_repeated_host_is_rejected(server: Server, entry: str, hosts:
     assert server.send(entry, hosts).status == (400 if entry == "websocket" else 403)
 
 
-@pytest.mark.parametrize("entry", ["page", "static", "polling", "upload"])
+@pytest.mark.parametrize("entry", ["page", "status", "static", "polling", "upload"])
 def test_framing_by_other_sites_is_forbidden(server: Server, entry: str) -> None:
     reply = server.send(entry, ("127.0.0.1:{port}",))
 
@@ -205,10 +151,11 @@ def test_rejection_is_not_reused_from_browser_cache(server: Server) -> None:
 
 def test_rejection_is_logged_without_received_text(tmp_path: Path) -> None:
     """同じ理由は 60 秒に 1 度しか残らない。ほかのテストの後では書かれないため、専用のサーバーで確かめる。"""
-    with run_server(tmp_path) as server:
+    with run_app(tmp_path) as started:
+        server = Server(started.port)
         server.send("websocket", ("secret-host.example",), path="/secret-path")
         server.send("page", ("127.0.0.1:{port}",), ("http://secret-origin.example",), path="/secret-path")
-        log = server.log_path.read_text(encoding="utf-8")
+        log = started.log
 
     assert log.count("request rejected: reason=host_not_allowed\n") == 1
     assert log.count("request rejected: reason=origin_not_allowed\n") == 1
