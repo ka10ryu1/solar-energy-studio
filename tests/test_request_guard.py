@@ -1,6 +1,7 @@
 """別の Web サイトからの接続を断る処理のテスト。アプリを実際に起動し、ブラウザが送る形の要求を直接送って確かめる。"""
 
 import asyncio
+import base64
 import http.client
 import logging
 import subprocess
@@ -35,7 +36,7 @@ HANDSHAKE = {
     "Connection": "Upgrade",
     "Upgrade": "websocket",
     "Sec-WebSocket-Version": "13",
-    "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+    "Sec-WebSocket-Key": base64.b64encode(b"the sample nonce").decode(),
 }
 STATIC_FILE = f"/_nicegui/{nicegui.__version__}/static/nicegui.js"
 ENTRIES: dict[str, tuple[str, str, dict[str, str]]] = {

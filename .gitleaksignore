@@ -1,0 +1,2 @@
+# WebSocket の仕様（RFC 6455）に載っている例の値で、認証情報ではない。今のコードでは、実行時に作る形に直した
+4e230b53c5b884cf920c3f4e3e604a47cfbc5003:tests/test_request_guard.py:generic-api-key:38
