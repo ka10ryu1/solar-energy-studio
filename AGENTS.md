@@ -24,7 +24,7 @@
 | 用途 | コマンド |
 |---|---|
 | 環境の準備 | `uv sync --locked` |
-| アプリの起動（<http://127.0.0.1:8080/>） | `uv run python -m solar_energy_studio` |
+| アプリの起動（既定では <http://127.0.0.1:8080/>） | `uv run python -m solar_energy_studio` |
 | フォーマット | `uv run ruff format .` |
 | ブロック終了後の空行の挿入（漏れは `uv run pytest` でも検出する） | `uv run python tools/insert_block_blank_lines.py src tests tools`（確認だけなら `--check` を付ける） |
 | リント | `uv run ruff check .` |
