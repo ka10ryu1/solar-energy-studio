@@ -12,6 +12,7 @@ from solar_energy_studio.config import MAX_IMPORT_BYTES, load_app_config, load_e
 from solar_energy_studio.gui.page import create_root
 from solar_energy_studio.loading import describe_failure, name_cause, start_loading
 from solar_energy_studio.models import JST
+from solar_energy_studio.request_guard import RequestGuard
 from solar_energy_studio.storage.database import StorageError
 from solar_energy_studio.store import EnergyStore
 
@@ -67,6 +68,8 @@ def _run_server(loaded: Future[EnergyStore]) -> int:
     # 既定では、1 MB を超えるファイルを受け取ると、OS の一時フォルダに写しを作る。アプリが強制終了すると残るため、
     # 取り込める大きさまではメモリに置く
     MultiPartParser.spool_max_size = MAX_IMPORT_BYTES
+    # この PC で開いた別の Web サイトからは、HOST だけに限っても接続できる。NiceGUI には接続元を限る設定がない
+    app.add_middleware(RequestGuard, allowed_hosts=(f"{HOST}:{PORT}", f"localhost:{PORT}"))
     logger.info("server starting: url=http://%s:%d/", HOST, PORT)
     try:
         ui.run(

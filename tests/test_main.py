@@ -1,7 +1,5 @@
 """起動の処理のテスト。準備の失敗で止まることだけは、実際にサーバーを起動して確かめる。"""
 
-import os
-import socket
 import subprocess
 import sys
 from collections.abc import Callable
@@ -10,7 +8,9 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import nicegui
 import pytest
+from server_helpers import free_port, server_environment
 from starlette.formparsers import MultiPartParser
 
 from solar_energy_studio import __main__ as app
@@ -57,6 +57,9 @@ def _data_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("SES_DATA_DIR", str(tmp_path / "data"))
     # 開発者の .env を読まない
     monkeypatch.setattr(config, "PROJECT_ROOT", tmp_path)
+    # NiceGUI のアプリはプロセスに 1 つだけで、画面のテストの後では「起動済み」のまま残り、ミドルウェアを加えられない
+    monkeypatch.setattr(nicegui.app, "middleware_stack", None)
+    monkeypatch.setattr(nicegui.app, "user_middleware", [])
 
 
 @pytest.fixture
@@ -129,15 +132,9 @@ def test_failure_after_opening_database_stops_server_with_reason(tmp_path: Path,
     with open_database(tmp_path / "data" / "solar-energy.sqlite3") as conn:
         conn.execute("CREATE TRIGGER stop BEFORE INSERT ON readings BEGIN SELECT RAISE(ABORT, 'secret'); END")
 
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-
-    # pytest の中だと分かると、NiceGUI がテスト用の動作に変わる
-    env = {name: value for name, value in os.environ.items() if not name.startswith(("PYTEST", "NICEGUI"))}
     result = subprocess.run(  # noqa: S603  このファイルで決めたコマンドだけを実行する
-        [sys.executable, "-c", RUN_APP, str(tmp_path), str(port), timing],
-        env=env | {"PYTHONIOENCODING": "utf-8"},
+        [sys.executable, "-c", RUN_APP, str(tmp_path), str(free_port()), timing],
+        env=server_environment(),
         cwd=tmp_path,
         capture_output=True,
         encoding="utf-8",
