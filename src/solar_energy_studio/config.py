@@ -5,6 +5,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
+from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -23,6 +24,11 @@ PORT_ENV = "SES_PORT"
 DEFAULT_PORT = 8080
 # 1023 以下は、ほかのサービスに割り当てられた番号で、Linux では管理者でないと使えない
 MIN_PORT, MAX_PORT = 1024, 65535
+
+LAN_ENV = "SES_LAN"
+LAN_ADDRESS_ENV = "SES_LAN_ADDRESS"
+# LAN のアドレスとして認める範囲（RFC 1918）。これ以外では待ち受けず、インターネットから直接届くアドレスで公開しない
+LAN_NETWORKS = (IPv4Network("10.0.0.0/8"), IPv4Network("172.16.0.0/12"), IPv4Network("192.168.0.0/16"))
 
 # 平均と期間の比較に必要な充足率（値がある区間の割合）。これより低ければ算出不能とする。
 # 根拠のある値ではなく、仮に決めたもの
@@ -51,10 +57,14 @@ class AppConfig:
     Attributes:
         data_dir: アプリのデータを保存するディレクトリ（絶対パス）。
         port: 画面のサーバーが待ち受けるポート番号。
+        is_lan_enabled: 同じ LAN のほかの端末からの接続を受け付けるか。
+        lan_address: LAN での、この PC のアドレス。指定がなければ None。
     """
 
     data_dir: Path
     port: int = DEFAULT_PORT
+    is_lan_enabled: bool = False
+    lan_address: str | None = None
 
     @property
     def database_path(self) -> Path:
@@ -95,14 +105,20 @@ def load_app_config(environ: Mapping[str, str] | None = None) -> AppConfig:
         ConfigError: 値が正しくない場合。
     """
     env = os.environ if environ is None else environ
-    port = _parse_port(env.get(PORT_ENV, "").strip())
     raw_data_dir = env.get(DATA_DIR_ENV, "").strip()
-    if not raw_data_dir:
-        return AppConfig(data_dir=DEFAULT_DATA_DIR, port=port)
+    return AppConfig(
+        # .env の値はシェルを通らず「~」が展開されないため、ここで展開する。
+        # 相対パスはプロジェクト直下からのパスとして扱う（絶対パスなら PROJECT_ROOT は無視される）
+        data_dir=PROJECT_ROOT / Path(raw_data_dir).expanduser() if raw_data_dir else DEFAULT_DATA_DIR,
+        port=_parse_port(env.get(PORT_ENV, "").strip()),
+        is_lan_enabled=_parse_lan(env.get(LAN_ENV, "").strip()),
+        lan_address=_parse_lan_address(env.get(LAN_ADDRESS_ENV, "").strip()),
+    )
 
-    # .env の値はシェルを通らず「~」が展開されないため、ここで展開する。
-    # 相対パスはプロジェクト直下からのパスとして扱う（絶対パスなら PROJECT_ROOT は無視される）
-    return AppConfig(data_dir=PROJECT_ROOT / Path(raw_data_dir).expanduser(), port=port)
+
+def is_lan_address(address: IPv4Address) -> bool:
+    """家庭などの LAN で使うアドレスかを返す。"""
+    return any(address in network for network in LAN_NETWORKS)
 
 
 def _parse_port(text: str) -> int:
@@ -114,3 +130,30 @@ def _parse_port(text: str) -> int:
         raise ConfigError(f"{PORT_ENV} には、{MIN_PORT} から {MAX_PORT} までの整数を、半角の数字で指定してください")
 
     return int(text)
+
+
+def _parse_lan(text: str) -> bool:
+    # 「true」などを推測で有効と扱うと、意図しない公開につながる
+    if text not in {"", "0", "1"}:
+        raise ConfigError(f"{LAN_ENV} には、LAN に公開するなら 1 を、しないなら 0 を、半角の数字で指定してください")
+
+    return text == "1"
+
+
+def _parse_lan_address(text: str) -> str | None:
+    if not text:
+        return None
+
+    try:
+        address = IPv4Address(text)
+    except ValueError:
+        # 元の例外には、設定された値が含まれるため、つなげない
+        address = None
+
+    if address is None or not is_lan_address(address):
+        raise ConfigError(
+            f"{LAN_ADDRESS_ENV} には、LAN でのこの PC のアドレスを、192.168.0.10 のような形で指定してください。"
+            "使えるのは、10、172.16 から 172.31、192.168 のどれかで始まる IPv4 アドレスだけです"
+        )
+
+    return str(address)

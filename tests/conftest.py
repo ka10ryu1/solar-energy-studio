@@ -19,6 +19,8 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch) -> None:
     # 開発者の環境変数がテストに影響しないようにする
     monkeypatch.setenv("SES_DATA_DIR", "")
     monkeypatch.setenv("SES_PORT", "")
+    monkeypatch.setenv("SES_LAN", "")
+    monkeypatch.setenv("SES_LAN_ADDRESS", "")
 
 
 @pytest.fixture

@@ -7,10 +7,14 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+
+import nicegui
+
+from solar_energy_studio.launcher import is_port_free
 
 # 標準入力に 1 文字届くたびに、Ctrl+C を押したときと同じ割り込みを起こす。Windows では、別のプロセスに SIGINT を
 # 送れないため。アップロードの受け口は、取り込みの画面を初めて開いたときに登録される。画面を開かずに試すため、
@@ -37,13 +41,46 @@ HANDSHAKE = {
     "Sec-WebSocket-Version": "13",
     "Sec-WebSocket-Key": base64.b64encode(b"the sample nonce").decode(),
 }
+STATIC_FILE = f"/_nicegui/{nicegui.__version__}/static/nicegui.js"
+ENTRIES: dict[str, tuple[str, str, dict[str, str]]] = {
+    "page": ("GET", "/", {}),
+    "status": ("GET", "/ses-status", {}),
+    "static": ("GET", STATIC_FILE, {}),
+    "polling": ("GET", SOCKET_IO + "polling", {}),
+    "websocket": ("GET", SOCKET_IO + "websocket", HANDSHAKE),
+    "upload": ("POST", "/_nicegui/client/unknown/upload/1", {"Content-Length": "0"}),
+}
+# 通した要求への、それぞれの入口に固有の応答。入口がないと、NiceGUI は代わりに画面を 200 で返すため、本文でも見分ける
+ACCEPTED = {
+    "page": (200, b"<title>Solar Energy Studio</title>"),
+    "status": (200, b'{"app":"solar-energy-studio"}'),
+    "static": (200, b"window.socket = io("),
+    "polling": (200, b'0{"sid":'),
+    "websocket": (101, b""),
+    # 存在しない画面へのアップロードなので、受け口が 404 を返す
+    "upload": (404, b"Upload not found"),
+}
+
+
+@dataclass(frozen=True)
+class Reply:
+    """サーバーの応答。"""
+
+    status: int
+    headers: http.client.HTTPMessage
+    body: bytes
 
 
 def free_port() -> int:
     """今は空いているポートの番号を返す。"""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+    while True:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = int(probe.getsockname()[1])
+
+        # ほかのアドレスでは、閉じた直後の接続が使っていることがある
+        if is_port_free(port):
+            return port
 
 
 def server_environment() -> dict[str, str]:
@@ -88,7 +125,9 @@ class RunningApp:
 
 
 @contextmanager
-def run_app(root: Path, *arguments: str, port: int | None = None, setup: str = "") -> Generator[RunningApp]:
+def run_app(
+    root: Path, *arguments: str, port: int | None = None, setup: str = "", env: Mapping[str, str] | None = None
+) -> Generator[RunningApp]:
     """アプリを起動し、画面を返すようになるまで待つ。ブロックを抜けるときに、動いていれば止める。
 
     Args:
@@ -96,13 +135,15 @@ def run_app(root: Path, *arguments: str, port: int | None = None, setup: str = "
         arguments: コマンドラインの引数。
         port: ポート番号。省略時は、空いている番号。
         setup: 起動する前に、そのプロセスで実行する Python の文。
+        env: 加える環境変数。省略時は、LAN に公開しない。
     """
     port = port or free_port()
+    settings = {"SES_DATA_DIR": str(root / "data"), "SES_PORT": str(port), "SES_LAN": "", "SES_LAN_ADDRESS": ""}
     with (
         (root / "server.log").open("wb") as log,
         subprocess.Popen(  # noqa: S603  このファイルで決めたコマンドだけを実行する
             [sys.executable, "-c", RUN_APP.replace("{setup}", setup), str(root), *arguments],
-            env=server_environment() | {"SES_DATA_DIR": str(root / "data"), "SES_PORT": str(port)},
+            env=server_environment() | settings | dict(env or {}),
             cwd=root,
             stdin=subprocess.PIPE,
             # 止まった後に、書き残しで失敗しないようにする

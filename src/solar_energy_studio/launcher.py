@@ -1,8 +1,10 @@
 """起動に伴う確認。ポートの空きと二重の起動を調べ、応答を確かめてからブラウザを開き、止めるときに接続を閉じる。"""
 
 import asyncio
+import errno
 import http.client
 import json
+import logging
 import os
 import signal
 import socket
@@ -12,11 +14,12 @@ import time
 import webbrowser
 from collections.abc import Callable
 from http import HTTPStatus
+from typing import Any
 
 from nicegui import app, core
 from nicegui.server import Server
 
-# 起動した PC からだけ開けるようにする。NiceGUI の既定では、LAN 内のほかの端末からも開ける
+# 既定では、起動した PC からだけ開けるようにする。NiceGUI の既定では、LAN 内のほかの端末からも開ける
 HOST = "127.0.0.1"
 # 同じポートで動いているのが、このアプリかどうかを見分けるための入口
 STATUS_PATH = "/ses-status"
@@ -28,18 +31,22 @@ POLL_INTERVAL_SECONDS = 0.1
 SHOW_RESULT_SECONDS = 0.5
 
 
-def build_url(port: int) -> str:
+def build_url(port: int, host: str = HOST) -> str:
     """画面を開くアドレスを返す。"""
-    return f"http://{HOST}:{port}/"
+    return f"http://{host}:{port}/"
 
 
-def is_port_free(port: int) -> bool:
+def is_port_free(port: int, lan_address: str | None = None) -> bool:
     """そのポートで待ち受けているプログラムがないかを、実際に割り当てられるかで確かめる。
 
     Windows では、すべてのアドレスで待ち受けるプログラムがいても、HOST だけを指定すれば割り当てられてしまう。
     そのプログラムの画面を横取りしないよう、すべてのアドレス（空文字）でも確かめる。待ち受けは始めない。
+
+    Args:
+        port: 確かめるポート番号。
+        lan_address: LAN でも待ち受けるなら、そのアドレス。Windows では、ここだけが使用中でも、ほかは割り当てられる。
     """
-    return all(_can_bind(host, port) for host in ("", HOST))
+    return all(_can_bind(host, port) for host in ("", HOST, lan_address) if host is not None)
 
 
 def _can_bind(host: str, port: int) -> bool:
@@ -70,6 +77,42 @@ def is_app_running(port: int) -> bool:
         connection.close()
 
     return response.status == HTTPStatus.OK and body == json.dumps(STATUS, separators=(",", ":")).encode()
+
+
+def listen_on_lan(address: str) -> None:
+    """LAN のアドレスでも待ち受けるようにする。サーバーの起動の処理の中（待ち受けを始める前）で呼ぶ。
+
+    すべてのアドレス（0.0.0.0）では、PC がつながっているすべてのネットワークから同時に届くため、2 つだけに限る。
+    ポートが使用中なら、サーバーはどちらでも待ち受けずに終わる。アドレスが PC からなくなっていると、標準の asyncio
+    （Windows）では、それを飛ばして HOST だけで動くため、`is_listening_on` で確かめる。uvloop（Linux）では終わる。
+
+    Args:
+        address: LAN での、この PC のアドレス。
+    """
+    # NiceGUI の `ui.run` は、アドレスを 1 つしか受け取らない。uvicorn は、この値をそのまま asyncio に渡し、asyncio は
+    # 複数のアドレスを受け取れる。uvicorn の型では 1 つの文字列だけなので、型を決めずに扱う
+    config: Any = Server.instance.config
+    config.host = [HOST, address]
+
+
+async def is_listening_on(address: str) -> bool:
+    """サーバーが動き始めるのを待ち、そのアドレスで待ち受けているかを返す。サーバーの起動の処理の中で呼ぶ。"""
+    while not Server.instance.started:
+        await asyncio.sleep(POLL_INTERVAL_SECONDS)
+
+    sockets = [listener for server in Server.instance.servers for listener in server.sockets]
+    return any(listener.getsockname()[0] == address for listener in sockets)
+
+
+def hide_address_in_listen_error(record: logging.LogRecord) -> bool:
+    """待ち受けに失敗したときの uvicorn の記録を、失敗の種類だけにする。uvicorn のロガーのフィルターとして使う。
+
+    そのままでは、LAN でのこの PC のアドレスを含む例外の文が、端末に出る。
+    """
+    if isinstance(record.msg, OSError):
+        record.msg = f"listen failed: error={errno.errorcode.get(record.msg.errno or 0, 'unknown')}"
+
+    return True
 
 
 def add_status_route() -> None:

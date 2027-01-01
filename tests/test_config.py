@@ -107,6 +107,70 @@ def test_invalid_port_is_rejected(value: str) -> None:
     assert value not in str(caught.value).replace("1024", "").replace("65535", "")
 
 
+@pytest.mark.parametrize(
+    ("environ", "is_enabled"),
+    [({}, False), ({"SES_LAN": ""}, False), ({"SES_LAN": "0"}, False), ({"SES_LAN": " 1 "}, True)],
+)
+def test_lan_is_enabled_only_when_requested(environ: dict[str, str], is_enabled: bool) -> None:
+    assert load_app_config(environ).is_lan_enabled is is_enabled
+
+
+@pytest.mark.parametrize("value", ["true", "yes", "on", "１", "2", "01", "1 1", "secret"])
+def test_invalid_lan_setting_is_rejected(value: str) -> None:
+    with pytest.raises(ConfigError, match=r"SES_LAN には、LAN に公開するなら 1 を") as caught:
+        load_app_config({"SES_LAN": value})
+
+    assert "secret" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["10.0.0.0", "10.255.255.255", "172.16.0.1", "172.31.255.254", "192.168.0.10", " 192.168.255.254 "],
+)
+def test_lan_address(value: str) -> None:
+    assert load_app_config({"SES_LAN_ADDRESS": value}).lan_address == value.strip()
+
+
+@pytest.mark.parametrize("environ", [{}, {"SES_LAN_ADDRESS": " "}])
+def test_lan_address_can_be_omitted(environ: dict[str, str]) -> None:
+    assert load_app_config(environ).lan_address is None
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("127.0.0.1", id="loopback"),
+        pytest.param("0.0.0.1", id="this network"),
+        pytest.param("8.8.8.8", id="global"),
+        pytest.param("9.255.255.255", id="before 10"),
+        pytest.param("11.0.0.0", id="after 10"),
+        pytest.param("172.15.255.255", id="before 172.16"),
+        pytest.param("172.32.0.0", id="after 172.31"),
+        pytest.param("192.167.255.255", id="before 192.168"),
+        pytest.param("192.169.0.0", id="after 192.168"),
+        pytest.param("169.254.1.1", id="link local"),
+        pytest.param("100.64.0.1", id="carrier or VPN"),
+        pytest.param("224.0.0.1", id="multicast"),
+        pytest.param("255.255.255.255", id="broadcast"),
+        pytest.param("fd00::1", id="IPv6"),
+        pytest.param("::ffff:192.168.0.10", id="IPv4 in IPv6"),
+        pytest.param("192.168.9", id="short"),
+        pytest.param("192.168.0.010", id="leading zero"),
+        pytest.param("192.168.0.10:8080", id="port"),
+        pytest.param("192.168.0.0/24", id="network"),
+        pytest.param("１９２.168.0.10", id="full width"),
+        pytest.param("secret-name", id="name"),
+    ],
+)
+def test_invalid_lan_address_is_rejected(value: str) -> None:
+    with pytest.raises(ConfigError, match=r"SES_LAN_ADDRESS には、LAN でのこの PC のアドレスを") as caught:
+        load_app_config({"SES_LAN_ADDRESS": value})
+
+    assert value not in str(caught.value)
+    # 元の例外を表示すると、設定された値が出る
+    assert caught.value.__context__ is None
+
+
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
 def test_env_file_saved_by_notepad_is_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, encoding: str) -> None:
     """Windows のメモ帳では、BOM 付きの UTF-8 でも保存できる。先頭の行も読めることを確かめる。"""

@@ -55,7 +55,7 @@ class RequestGuard:
             # NiceGUI は、静的ファイルの応答に、断ったものも含めて長いキャッシュを許すヘッダーを付ける。
             # Vary がないと、断った応答を、ブラウザがアプリ自身の画面に使い回すおそれがある
             response = PlainTextResponse(
-                "この要求は受け付けません。アプリを起動した PC のブラウザで、README にあるアドレスを開いてください。",
+                "この要求は受け付けません。README にある手順のとおりに、ブラウザでアドレスを直接開いてください。",
                 status_code=403,
                 headers={"Vary": "Origin"},
             )

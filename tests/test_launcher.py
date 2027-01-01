@@ -14,7 +14,7 @@ from threading import Thread
 from typing import Any
 
 import pytest
-from server_helpers import HANDSHAKE, SOCKET_IO, RunningApp, run_app
+from server_helpers import HANDSHAKE, SOCKET_IO, RunningApp, free_port, run_app
 
 from solar_energy_studio import __main__ as app
 from solar_energy_studio import launcher
@@ -280,9 +280,21 @@ def test_silent_app_on_port_is_detected(
     assert launch.server_ports == []
 
 
+def test_port_is_checked_on_lan_address_too() -> None:
+    """使用中の代わりに、割り当てられないアドレス（文書での例のためのもの）で確かめる。
+
+    Linux では、LAN のアドレスだけが使用中でも、すべてのアドレスでの確認で分かり、Windows では分からない。
+    """
+    port = free_port()
+
+    assert launcher.is_port_free(port)
+    assert launcher.is_port_free(port, "127.0.0.2")
+    assert not launcher.is_port_free(port, "192.0.2.10")
+
+
 def test_app_started_at_the_same_time_is_detected(tmp_path: Path) -> None:
     """空きを確かめた後で、もう 1 つのほうが先にポートを使い始めた場合。画面は 1 度だけ開く。"""
-    setup = PRINT_OPENED + "app.is_port_free = lambda port: True"
+    setup = PRINT_OPENED + "app.is_port_free = lambda *_: True"
     with serving(OWN_STATUS) as port, run_app(tmp_path, "--open-browser", port=port, setup=setup) as started:
         assert started.process.wait(30) == 0
         assert started.log.count("opened:") == 1

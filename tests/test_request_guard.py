@@ -9,41 +9,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import nicegui
 import pytest
 from page_helpers import warnings
-from server_helpers import HANDSHAKE, SOCKET_IO, run_app
+from server_helpers import ACCEPTED, ENTRIES, Reply, run_app
 
 from solar_energy_studio.request_guard import RequestGuard
-
-STATIC_FILE = f"/_nicegui/{nicegui.__version__}/static/nicegui.js"
-ENTRIES: dict[str, tuple[str, str, dict[str, str]]] = {
-    "page": ("GET", "/", {}),
-    "status": ("GET", "/ses-status", {}),
-    "static": ("GET", STATIC_FILE, {}),
-    "polling": ("GET", SOCKET_IO + "polling", {}),
-    "websocket": ("GET", SOCKET_IO + "websocket", HANDSHAKE),
-    "upload": ("POST", "/_nicegui/client/unknown/upload/1", {"Content-Length": "0"}),
-}
-# 通した要求への、それぞれの入口に固有の応答。入口がないと、NiceGUI は代わりに画面を 200 で返すため、本文でも見分ける
-ACCEPTED = {
-    "page": (200, b"<title>Solar Energy Studio</title>"),
-    "status": (200, b'{"app":"solar-energy-studio"}'),
-    "static": (200, b"window.socket = io("),
-    "polling": (200, b'0{"sid":'),
-    "websocket": (101, b""),
-    # 存在しない画面へのアップロードなので、受け口が 404 を返す
-    "upload": (404, b"Upload not found"),
-}
-
-
-@dataclass(frozen=True)
-class Reply:
-    """サーバーの応答。"""
-
-    status: int
-    headers: http.client.HTTPMessage
-    body: bytes
 
 
 @dataclass(frozen=True)
