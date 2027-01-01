@@ -14,7 +14,7 @@
 | `scripts/check-data-files.sh`（`secret-scan`） | CSV・Excel・DB などのファイル。PR または `main` の履歴全体 | 同上 |
 | `uv audit`（`dependency-audit`） | `uv.lock` の全パッケージ（開発用と Windows 限定を含む） | `uv.lock` か検査のワークフローを変えた PR、毎週月曜 9:23（日本時間）、手動 |
 
-- 検査は `lint-and-test` とは別のワークフローにしている。必須チェックには指定していない
+- 検査は `lint-and-test` とは別のワークフローにしている。実データを取り込めるようにしたとき（#16）から、`secret-scan` を `main` の必須チェックに指定している。`dependency-audit` は指定していない
 - 脆弱性検査をすべての PR で実行すると、新しい脆弱性の公表だけで無関係な PR が失敗する。そのため、PR では依存関係を変えたとき（`uv.lock` が変わったとき）だけ実行し、残りは定期実行で検知する
 - `pyproject.toml` だけを変えた PR では、脆弱性検査は実行されない。リンターなどの設定の変更でも変わるファイルのため。依存関係の変更に `uv.lock` の更新が伴わない場合は、`lint-and-test` が失敗する
 - `dependency-audit` は、対象のファイルを変えない PR では実行されない。このまま必須チェックにすると、実行されない PR が保留のままマージできなくなる
