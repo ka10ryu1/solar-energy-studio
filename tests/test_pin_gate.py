@@ -299,8 +299,9 @@ def test_correct_pin_opens_every_entry(lan: Lan) -> None:
     assert reply.headers["Cache-Control"] == "no-store"
     value, *attributes = reply.headers["Set-Cookie"].split("; ")
     assert re.fullmatch(r"ses_lan=[\w-]{43}", value)
-    # HTTP では、Secure を付けるとブラウザが保存しない。期限がないと、ブラウザを閉じたときに消えることがある
-    assert sorted(attributes) == ["HttpOnly", "Max-Age=31536000", "Path=/", "SameSite=strict"]
+    # HTTP では、Secure を付けるとブラウザが保存しない。期限がないと、ブラウザを閉じたときに消えることがある。
+    # SameSite=Strict では、iPhone の Safari を終了して開き直したときに、送られないことを実機で確かめた
+    assert sorted(attributes) == ["HttpOnly", "Max-Age=31536000", "Path=/", "SameSite=lax"]
     for entry, (method, path, headers) in ENTRIES.items():
         opened = lan.send(method, path, headers | {"Cookie": value}, origin=f"http://{LAN}:{{port}}")
         status, content = ACCEPTED[entry]

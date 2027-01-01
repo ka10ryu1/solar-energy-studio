@@ -126,9 +126,10 @@ class PinGate:
             return RedirectResponse(f"{LOGIN_PATH}?{_FAILED_QUERY}", HTTPStatus.SEE_OTHER)
 
         response = RedirectResponse("/", HTTPStatus.SEE_OTHER)
-        # HTTP で使うため、secure は付けられない。付けると、ブラウザが保存しない
+        # HTTP で使うため、secure は付けられない。付けると、ブラウザが保存しない。
+        # samesite を strict にすると、iPhone の Safari は、終了した後に復元したタブで送らず、PIN の入力に戻ってしまう
         response.set_cookie(
-            COOKIE_NAME, self._access.token, max_age=COOKIE_SECONDS, path="/", httponly=True, samesite="strict"
+            COOKIE_NAME, self._access.token, max_age=COOKIE_SECONDS, path="/", httponly=True, samesite="lax"
         )
         return response
 
