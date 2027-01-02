@@ -11,14 +11,21 @@ from nicegui.events import GenericEventArguments, ValueChangeEventArguments
 from solar_energy_studio.analytics.metrics import available_windows
 from solar_energy_studio.analytics.periods import ComparisonBase, Period, Span, Unit
 from solar_energy_studio.config import FIRST_DATE, LAST_DATE
-from solar_energy_studio.gui.chart import CHART_HEIGHT, build_chart, build_zoom_handler, set_visible_bars
-from solar_energy_studio.gui.controls import Choices
+from solar_energy_studio.gui.chart import (
+    CHART_HEIGHT,
+    HIDE_TIP_ACTIONS,
+    build_chart,
+    build_zoom_handler,
+    count_tip_lines,
+    set_visible_bars,
+)
+from solar_energy_studio.gui.controls import Choices, Fold
 from solar_energy_studio.gui.palette import LINE_STYLES, css_variable
 from solar_energy_studio.gui.scope import MAX_LABELED_BARS, Scope, count_bars, resolve_scope
 from solar_energy_studio.gui.selection import ITEMS, Shown
 from solar_energy_studio.gui.settings import Settings, days_of, parse_custom_period
 from solar_energy_studio.gui.summary import Figure, build_summary, build_visible_range
-from solar_energy_studio.gui.table import PERIOD_COLUMN, build_table
+from solar_energy_studio.gui.table import PERIOD_COLUMN, TABLE_SLOTS, build_table
 from solar_energy_studio.gui.text import (
     BASE_LABELS,
     ITEM_LABELS,
@@ -73,7 +80,7 @@ class Dashboard:
         self,
         source: LoadedSource,
         settings: Settings,
-        header: ui.row,
+        menu: ui.element,
         badge: ui.label,
         on_settings_change: Callable[[Settings], None],
     ) -> None:
@@ -82,7 +89,7 @@ class Dashboard:
         Args:
             source: 最初に表示する計測元。
             settings: 最初の表示設定。
-            header: 明暗の切り替えを加える、画面の一番上の行。
+            menu: 明暗の切り替えを加える、画面の一番上のメニュー。
             badge: どの計測元を表示中かを書く部品。
             on_settings_change: 表示設定が変わるたびに呼ばれる関数。
         """
@@ -106,13 +113,13 @@ class Dashboard:
         self._drawn: _Request | None = None
         self._is_drawing = False
 
-        self._build_header(header)
+        self._build_dark_switch(menu)
         self._build_period_controls()
-        self._summary = ui.column().classes("w-full gap-1")
+        self._summary = ui.column().classes("w-full gap-1 ses-flat")
         self._build_display_controls()
         self._build_visible_range()
         # 部品そのものの表示・非表示を切り替えると、古い設定がブラウザへ送り直されるため、外側の要素で切り替える
-        self._chart_area = ui.element("div").classes("w-full")
+        self._chart_area = ui.element("div").classes("w-full ses-at-chart")
         self._chart: ui.echart | None = None
         self._build_table()
         self._show_controls()
@@ -157,7 +164,7 @@ class Dashboard:
                     # 集計を待つ間は前の計測元の値が残るため、値と一緒に書き換える
                     self._badge.set_text(f"{SOURCE_LABELS[request.source.kind]}を表示中")
                     self._badge.set_visibility(True)
-                    self._show(drawing)
+                    self._show(request, drawing)
                     self._drawn = request
         finally:
             self._is_drawing = False
@@ -189,16 +196,16 @@ class Dashboard:
 
     # 部品の配置
 
-    def _build_header(self, header: ui.row) -> None:
+    def _build_dark_switch(self, menu: ui.element) -> None:
         self._dark = ui.dark_mode(self._settings.is_dark)
-        with header:
+        with menu:
             ui.space()
             ui.switch("ダーク", value=self._settings.is_dark, on_change=self._change_dark).props("dense")
 
     def _build_period_controls(self) -> None:
         self._spans = Choices(SPAN_LABELS, self._select_span)
         self._spans.classes("ses-spans")
-        with ui.row().classes("items-center gap-2") as self._custom:
+        with ui.row().classes("items-center gap-2 ses-at-custom") as self._custom:
             limits = f"type=date dense outlined stack-label min={FIRST_DATE} max={LAST_DATE}"
             self._first, self._last = (
                 ui.input(label).props(limits).classes("ses-date").on("keydown.enter", self._apply_custom)
@@ -206,17 +213,17 @@ class Dashboard:
             )
             ui.button("表示", color=None, on_click=self._apply_custom).props("dense outline").classes("ses-button")
 
-        self._custom_error = ui.label().classes("text-sm font-bold").props("role=alert")
+        self._custom_error = ui.label().classes("text-sm font-bold ses-at-error").props("role=alert")
         self._custom_error.set_visibility(False)
         self._custom_period: Period | None = None
 
-        with ui.row().classes("items-center gap-x-6 gap-y-1"):
-            with ui.row().classes("items-center gap-1 no-wrap"):
+        with ui.row().classes("items-center gap-x-6 gap-y-1 ses-flat"):
+            with ui.row().classes("items-center gap-1 no-wrap ses-at-period"):
                 self._back = self._build_move_button("chevron_left", "前の期間", 1)
                 self._period = ui.label().classes("font-bold text-center").mark("period")
                 self._forward = self._build_move_button("chevron_right", "次の期間", -1)
 
-            with ui.row().classes("items-center gap-2") as self._base_row:
+            with ui.row().classes("items-center gap-2 ses-at-base") as self._base_row:
                 ui.label("比較").classes("text-sm ses-muted")
                 self._bases = Choices(BASE_LABELS, self._select_base)
 
@@ -225,15 +232,18 @@ class Dashboard:
         return button.props(f'dense outline aria-label="{label}"').classes("ses-button").mark(label)
 
     def _build_display_controls(self) -> None:
-        with ui.row().classes("items-center gap-x-6 gap-y-1"):
+        with ui.row().classes("items-center gap-x-6 gap-y-1 ses-flat"):
             self._modes = Choices({False: "グラフ", True: "数値一覧"}, self._select_mode)
-            with ui.row().classes("items-center gap-2"):
+            self._modes.classes("ses-at-mode")
+            fold = Fold("表示の設定")
+            fold.classes("ses-at-settings")
+            with ui.row().classes("items-center gap-2 ses-at-settings-body") as units:
                 ui.label("単位").classes("text-sm ses-muted")
                 self._units = Choices(UNIT_NAMES, self._select_unit)
 
-            self._unit_note = ui.label().classes("text-xs ses-muted").mark("unit-note")
+            self._unit_note = ui.label().classes("text-xs ses-muted ses-at-settings-body").mark("unit-note")
 
-        with ui.row().classes("items-center gap-x-4 gap-y-1"):
+        with ui.row().classes("items-center gap-x-4 gap-y-1 ses-at-settings-body") as items:
             self._items = {
                 item: self._build_check(
                     ITEM_LABELS[item],
@@ -248,13 +258,17 @@ class Dashboard:
             self._windows: dict[int, ui.checkbox] = {}
             self._windows_unit: Unit | None = None
 
-        with ui.row().classes("items-center gap-x-4 gap-y-1 text-sm") as self._marks:
+        with ui.row().classes("items-center gap-x-4 gap-y-1 text-sm ses-at-settings-body") as self._marks:
             with ui.row().classes("items-center gap-1"):
                 ui.element("div").classes("ses-swatch ses-hatch")
                 ui.label("一部だけの合計")
+                # スマートフォンの画面でだけ、棒をまとめて描く（chart.py）
+                ui.label("（棒が多いと省略）").classes("ses-phone-only")
 
             ui.label("× 値なし（欠損・算出不能）")
             ui.label("0 ゼロ（棒が多いと省略）")
+
+        fold.add(units, self._unit_note, items, self._marks)
 
     def _build_check(
         self, label: str, sample_class: str, sample_style: str, value: bool, on_change: Callable[[], object]
@@ -267,28 +281,30 @@ class Dashboard:
         return box
 
     def _build_visible_range(self) -> None:
-        with ui.column().classes("w-full gap-1"):
-            with ui.row().classes("w-full items-center gap-x-3 gap-y-1"):
-                self._visible_state = ui.label().classes("text-sm font-bold").mark("visible-state")
+        with ui.column().classes("w-full gap-1 ses-flat"):
+            with ui.row().classes("w-full items-center gap-x-3 gap-y-1 ses-flat"):
+                self._visible_state = ui.label().classes("text-sm font-bold ses-at-range").mark("visible-state")
                 self._reset = ui.button("全体を表示", color=None, on_click=self._show_whole)
-                self._reset.props("dense outline no-caps").classes("ses-button")
-                with ui.row().classes("items-center gap-1") as self._progress:
+                self._reset.props("dense outline no-caps").classes("ses-button ses-at-reset")
+                with ui.row().classes("items-center gap-1 ses-at-progress") as self._progress:
                     ui.spinner(size="sm")
                     ui.label("集計中…").classes("text-sm")
 
                 self._progress.set_visibility(False)
 
-            self._visible_period = ui.label().classes("text-sm font-bold").mark("visible-period")
-            with ui.element("div").classes("grid grid-cols-2 sm:grid-cols-4 gap-x-4"):
+            self._visible_period = ui.label().classes("text-sm font-bold ses-at-range").mark("visible-period")
+            with ui.element("div").classes("grid grid-cols-2 sm:grid-cols-4 gap-x-4 ses-at-range"):
                 self._visible_totals = {item: _build_visible_total() for item in Item}
 
     def _build_table(self) -> None:
-        with ui.column().classes("w-full gap-1") as self._table_area:
+        with ui.column().classes("w-full gap-1 ses-at-chart") as self._table_area:
             ui.label(
                 "単位は kWh。（ ）は、データがある時間／全体の時間。平均の（ ）は、平均した期間のうちデータがある割合"
             ).classes("text-sm ses-muted")
             self._table = ui.table(rows=[], columns=[], row_key=PERIOD_COLUMN, pagination=_ROWS_PER_PAGE)
             self._table.classes("w-full ses-table").props("dense flat bordered :rows-per-page-options=[]")
+            for name, template in TABLE_SLOTS.items():
+                self._table.add_slot(name, template)
 
     # 操作
 
@@ -433,7 +449,7 @@ class Dashboard:
             if note is not None:
                 ui.label(note).classes("text-xs ses-muted")
 
-    def _show(self, drawing: _Drawing) -> None:
+    def _show(self, request: _Request, drawing: _Drawing) -> None:
         if drawing.view is not self._view:
             self._view = drawing.view
             self._summary.clear()
@@ -442,10 +458,21 @@ class Dashboard:
 
         self._show_visible_range(drawing.view)
         if drawing.chart is not None:
-            self._show_chart(drawing.view, drawing.chart)
+            self._chart_area.style(f"--ses-readout-lines: {count_tip_lines(request.shown)}")
+            # 拡大で「0」の文字の有無だけが変わったときは、触れている棒の値も変わらない
+            keeps_tip = self._drawn is not None and replace(self._drawn, labels_zeros=request.labels_zeros) == request
+            self._show_chart(drawing.view, drawing.chart, keeps_tip=keeps_tip)
 
         if drawing.table is not None:
             self._show_table(*drawing.table)
+            # グラフに戻したときに、ECharts が前に触れた位置の値を出し直すのを防ぐ
+            self._hide_tip()
+
+    def _hide_tip(self) -> None:
+        """グラフに触れたときの値と線を消す。"""
+        if self._chart is not None:
+            for action in HIDE_TIP_ACTIONS:
+                self._chart.run_chart_method("dispatchAction", action)
 
     def _show_visible_range(self, view: DashboardView) -> None:
         bars = bars_from_period(view.unit_periods, self._zoom)
@@ -467,7 +494,7 @@ class Dashboard:
 
         self._table.columns, self._table.rows = columns, rows
 
-    def _show_chart(self, view: DashboardView, option: dict[str, Any]) -> None:
+    def _show_chart(self, view: DashboardView, option: dict[str, Any], *, keeps_tip: bool) -> None:
         is_sent = self._sent_epoch == self._epoch
         set_visible_bars(option, None if is_sent else bars_from_period(view.unit_periods, self._zoom))
         self._sent_epoch = self._epoch
@@ -475,15 +502,15 @@ class Dashboard:
             self._chart.options.clear()
             self._chart.options.update(option)
             self._chart.update()
-            if not is_sent:
-                # 範囲を変えると、表示中のツールチップの日付と値が、別々の棒のものになる
-                self._chart.run_chart_method("dispatchAction", {"type": "hideTip"})
+            if not keeps_tip:
+                # 範囲を変えると、触れたときの日付と値が別々の棒のものになり、項目を隠すと、隠した項目の値が残る
+                self._hide_tip()
 
             return
 
         # 隠れている間に作ると大きさが決まらないため、最初にグラフを表示するときに作る
         with self._chart_area:
-            chart = ui.echart(option).classes("w-full")
+            chart = ui.echart(option).classes("w-full ses-chart")
 
         # 縦の指の動きは、チャートで止めずにページのスクロールへ渡す。
         # ツールチップは、チャートの中に収まる前に一瞬だけ右へはみ出す。はみ出しを切り取らないと、
@@ -526,7 +553,7 @@ def _build_visible_total() -> tuple[ui.label, ui.label]:
 
 def _build_summary(view: DashboardView) -> None:
     summary = build_summary(view)
-    with ui.row().classes("w-full items-start gap-x-8 gap-y-2"):
+    with ui.row().classes("w-full items-start gap-x-8 gap-y-2 ses-at-main"):
         with ui.column().classes("gap-0"):
             ui.label(f"{summary.generation.label}　{summary.period}").classes("text-sm ses-muted")
             ui.label(summary.generation.value).classes("text-4xl font-bold").mark("generation")
@@ -543,7 +570,7 @@ def _build_summary(view: DashboardView) -> None:
             for note in summary.comparison.notes:
                 ui.label(note).classes("text-sm")
 
-    with ui.element("div").classes("grid grid-cols-3 gap-x-3 sm:gap-x-8"):
+    with ui.element("div").classes("grid grid-cols-3 gap-x-3 sm:gap-x-8 ses-at-others"):
         for figure in summary.others:
             with ui.column().classes("gap-0"):
                 ui.label(figure.label).classes("text-sm ses-muted")
