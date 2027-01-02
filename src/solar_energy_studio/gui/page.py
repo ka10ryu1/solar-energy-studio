@@ -7,11 +7,12 @@ from concurrent.futures import Future
 from nicegui import Event, ui
 
 from solar_energy_studio.gui.browser_storage import load_settings, save_settings
-from solar_energy_studio.gui.controls import CONTROLS_CSS, Choices
+from solar_energy_studio.gui.controls import CONTROLS_CSS, Choices, Fold
 from solar_energy_studio.gui.dashboard import Dashboard
 from solar_energy_studio.gui.export_menu import ExportMenu
 from solar_energy_studio.gui.import_dialog import ImportDialog
 from solar_energy_studio.gui.palette import build_css_variables
+from solar_energy_studio.gui.phone import PHONE_CSS
 from solar_energy_studio.gui.phone_dialog import PhoneDialog
 from solar_energy_studio.gui.settings import Settings
 from solar_energy_studio.lan_access import LanAccess, is_own_computer
@@ -30,8 +31,6 @@ body { background: var(--ses-surface); color: var(--ses-text); }
 .ses-table { background: var(--ses-surface); }
 .ses-table th:first-child, .ses-table td:first-child {
   position: sticky; left: 0; z-index: 1; background: var(--ses-surface); }
-@media (max-width: 599px) {
-  .ses-choices.ses-spans { display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; } }
 .ses-date { width: 8.75rem; }
 .ses-note { min-height: 1rem; }
 .ses-table td { font-variant-numeric: tabular-nums; }
@@ -55,12 +54,12 @@ def create_root(loaded: Future[EnergyStore], access: LanAccess | None = None) ->
     data_changed: Event[[]] = Event()
 
     async def root() -> None:
-        ui.add_css(build_css_variables() + _CSS + CONTROLS_CSS)
+        ui.add_css(build_css_variables() + _CSS + CONTROLS_CSS + PHONE_CSS)
         ui.on_exception(_notify_error)
-        with ui.row().classes("w-full items-center gap-x-4 gap-y-1") as header:
-            badge = ui.label().classes("ses-badge").mark("source")
+        with ui.row().classes("w-full items-center gap-x-4 gap-y-1 ses-flat") as header:
+            badge = ui.label().classes("ses-badge ses-at-badge").mark("source")
             badge.set_visibility(False)
-            ui.label("Solar Energy Studio").classes("text-lg font-bold max-sm:hidden")
+            ui.label("Solar Energy Studio").classes("text-lg font-bold max-sm:hidden ses-wide-only")
 
         client = ui.context.client
         if not loaded.done():
@@ -101,7 +100,7 @@ def create_root(loaded: Future[EnergyStore], access: LanAccess | None = None) ->
         screen = _Screen(store, settings, header, badge, data_changed)
         # LAN の端末には、認証済みでも PIN を見せないため、ボタンも作らない
         if access is not None and is_own_computer(client.request.scope):
-            with header:
+            with screen.menu:
                 PhoneDialog(access)
 
         await screen.draw()
@@ -121,14 +120,27 @@ class _Screen:
         self._chosen: SourceKind | None = None
         client = ui.context.client
         importing = ImportDialog(store, self._on_saved)
+
+        def start_import() -> None:
+            # 取り込んだ結果がすぐ見えるように、メニューを残さない
+            self._fold.close()
+            importing.open()
+
         with header:
+            self._fold = Fold("メニュー")
+            self._fold.classes("ses-at-menu")
+            backdrop = ui.element("div").classes("ses-backdrop").on("click", self._fold.close)
+            self.menu = ui.element("div").classes("ses-menu")
+            self._fold.add(backdrop, self.menu)
+
+        with self.menu:
             self._kinds = Choices(SOURCE_LABELS, self._select)
             with ui.row().classes("gap-1"):
-                ui.button("取り込み", color=None, on_click=importing.open).props("dense outline").classes("ses-button")
+                ui.button("取り込み", color=None, on_click=start_import).props("dense outline").classes("ses-button")
                 ExportMenu(store, lambda: (self._dashboard.source, self._dashboard.scope))
 
         source = self._find_source()
-        self._dashboard = Dashboard(source, settings, header, badge, lambda changed: save_settings(client, changed))
+        self._dashboard = Dashboard(source, settings, self.menu, badge, lambda changed: save_settings(client, changed))
         data_changed.subscribe(self._refresh)
 
     async def draw(self) -> None:
@@ -144,6 +156,7 @@ class _Screen:
         return sources[kind]
 
     async def _select(self, kind: SourceKind) -> None:
+        self._fold.close()
         self._chosen = kind
         await self._refresh()
 

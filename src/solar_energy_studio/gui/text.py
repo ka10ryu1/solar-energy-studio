@@ -176,6 +176,24 @@ def format_unit_period(period: Period, unit: Unit) -> str:
             return f"{start.year}年"
 
 
+def shorten_unit_period(period: Period, unit: Unit) -> str:
+    """集計単位 1 つの期間を、狭い画面のために 2 行で返す。別の年と区別できるよう、必ず年を書く。"""
+    start = period.start
+    weekday = _WEEKDAYS[start.weekday()]
+    match unit:
+        case Unit.HOUR:
+            return f"{_format_date(start)}\n{weekday} {start:%H:%M}〜"
+        case Unit.DAY:
+            return f"{start.year}年\n{start.month}/{start.day} {weekday}"
+        case Unit.WEEK:
+            first, _, last = format_period(period).partition("〜")
+            return f"{first}\n〜{last}" if last else first
+        case Unit.MONTH:
+            return f"{start.year}年\n{start.month}月"
+        case Unit.YEAR:
+            return f"{start.year}年"
+
+
 def describe_unit_problems(problems: Mapping[Unit, UnitProblem]) -> str | None:
     """集計単位を選べない理由を返す。すべて選べるなら None を返す。"""
     reasons = [

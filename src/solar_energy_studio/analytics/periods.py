@@ -1,10 +1,10 @@
 """集計単位の区切りと、比較する期間の決め方。暦の境目は、すべて日本時間で決める。"""
 
 from calendar import monthrange
-from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from enum import StrEnum
+from functools import lru_cache
 
 from solar_energy_studio.models import JST, is_aware
 
@@ -140,13 +140,18 @@ def whole_days(period: Period) -> Period:
     return Period(_unit_start(period.start, Unit.DAY), _last_day(period.end) + _DAY)
 
 
-def split_by_unit(period: Period, unit: Unit) -> Iterator[Period]:
+# 画面 1 回分の集計では、すべての項目と移動平均が同じ区切りを使うため、作り直さずに使い回す
+@lru_cache(maxsize=4)
+def split_by_unit(period: Period, unit: Unit) -> tuple[Period, ...]:
     """期間に重なる集計単位を、時刻の順に返す。両端の単位も切り取らず、暦の上での全体を返す。"""
+    parts: list[Period] = []
     start = _unit_start(period.start, unit)
     while start < period.end:
         end = _next_unit_start(start, unit)
-        yield Period(start, end)
+        parts.append(Period(start, end))
         start = end
+
+    return tuple(parts)
 
 
 def available_comparisons(period: Period) -> tuple[ComparisonBase, ...]:

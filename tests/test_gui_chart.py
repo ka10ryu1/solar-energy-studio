@@ -10,8 +10,9 @@ from gui_helpers import ALL_SHOWN, shown, steady, view_of
 
 from solar_energy_studio.analytics.periods import Period, Span, Unit
 from solar_energy_studio.analytics.totals import EnergyData
-from solar_energy_studio.gui.chart import build_chart, set_visible_bars
+from solar_energy_studio.gui.chart import CHART_HEIGHT, build_chart, count_tip_lines, set_visible_bars
 from solar_energy_studio.gui.palette import DARK, LIGHT
+from solar_energy_studio.gui.phone import PORTRAIT_CHART_HEIGHT
 from solar_energy_studio.gui.selection import Shown
 from solar_energy_studio.gui.table import build_table
 from solar_energy_studio.gui.view import build_view
@@ -128,9 +129,9 @@ def test_moving_average_with_missing_data_shows_coverage() -> None:
     assert series_of(option, "発電")["data"][5]["text"] == "7.20 kWh"
     assert series_of(option, "発電 30日平均")["data"][5]["text"].endswith("（95.0%）")
     assert [tuple(row.values()) for row in rows[:3]] == [
-        ("2030/3/25（月）", "7.20", "7.20", "7.20"),
-        ("2030/3/26（火）", "3.60（12/24時間）", "7.20（92.8%）", "7.20（99.4%）"),
-        ("2030/3/27（水）", "欠損", "算出不能", "7.20（98.3%）"),
+        ("2030/3/25（月）", "2030年\n3/25 月", "7.20", "7.20", "7.20"),
+        ("2030/3/26（火）", "2030年\n3/26 火", "3.60（12/24時間）", "7.20（92.8%）", "7.20（99.4%）"),
+        ("2030/3/27（水）", "2030年\n3/27 水", "欠損", "算出不能", "7.20（98.3%）"),
     ]
 
 
@@ -210,11 +211,11 @@ def test_table_shows_missing_partial_and_zero() -> None:
     _, rows = build_table(view_of(week_with_gaps(), Span.WEEK), shown(Item.GENERATION, EstimatedItem.CHARGE))
 
     assert [tuple(row.values()) for row in rows[:5]] == [
-        ("2030/3/25（月）", "7.20", "2.40"),
-        ("2030/3/26（火）", "3.60（12/24時間）", "1.20（12/24時間）"),
-        ("2030/3/27（水）", "欠損", "算出不能"),
-        ("2030/3/28（木）", "0", "0"),
-        ("2030/3/29（金）", "7.20", "算出不能"),
+        ("2030/3/25（月）", "2030年\n3/25 月", "7.20", "2.40"),
+        ("2030/3/26（火）", "2030年\n3/26 火", "3.60（12/24時間）", "1.20（12/24時間）"),
+        ("2030/3/27（水）", "2030年\n3/27 水", "欠損", "算出不能"),
+        ("2030/3/28（木）", "2030年\n3/28 木", "0", "0"),
+        ("2030/3/29（金）", "2030年\n3/29 金", "7.20", "算出不能"),
     ]
 
 
@@ -230,9 +231,13 @@ def test_year_is_aggregated_by_week() -> None:
     _, rows = build_table(view, shown(Item.GENERATION))
 
     # データを取り始める前の週は、欠損と区別する。途中の週には、揃っている時間を添える
-    assert rows[0] == {"period": "2029/3/26〜4/1", "generation": "データなし"}
-    assert rows[-2] == {"period": "2030/3/18〜3/24", "generation": "50.40"}
-    assert rows[-1] == {"period": "2030/3/25〜3/31", "generation": "32.40（132/168時間）"}
+    assert rows[0] == {"period": "2029/3/26〜4/1", "short_period": "2029/3/26\n〜4/1", "generation": "データなし"}
+    assert rows[-2] == {"period": "2030/3/18〜3/24", "short_period": "2030/3/18\n〜3/24", "generation": "50.40"}
+    assert rows[-1] == {
+        "period": "2030/3/25〜3/31",
+        "short_period": "2030/3/25\n〜3/31",
+        "generation": "32.40（132/168時間）",
+    }
 
 
 def test_upward_and_downward_bars_share_position_without_stacking() -> None:
@@ -323,3 +328,115 @@ def format_axis_label(formatter: str, value: str) -> str:
     assert match is not None
     pattern, replacement = match.groups()
     return re.sub(pattern.replace(r"\/", "/"), re.sub(r"\$(\d)", r"\\\1", replacement), value, count=1)
+
+
+@pytest.mark.parametrize(
+    ("period", "unit", "expected"),
+    [
+        (day("2030/03/25"), Unit.HOUR, "2030/3/25\n月 00:00〜"),
+        (day("2030/03/25"), Unit.DAY, "2030年\n3/25 月"),
+        (day("2030/03/25"), Unit.WEEK, "2030/3/25\n〜3/31"),
+        # 年をまたぐ週は、両方の年を書く
+        (day("2029/12/31"), Unit.WEEK, "2029/12/31\n〜2030/1/6"),
+        (day("2030/03/25"), Unit.MONTH, "2030年\n3月"),
+        (day("2030/03/25"), Unit.YEAR, "2030年"),
+    ],
+)
+def test_short_period_in_table_always_has_year(period: Period, unit: Unit, expected: str) -> None:
+    _, rows = build_table(build_view(week_with_gaps(), period, unit, None), ALL_SHOWN)
+
+    assert rows[0]["short_period"] == expected
+
+
+def layout_for(option: dict[str, Any], height: int) -> dict[str, Any]:
+    """グラフの高さから、ECharts が選ぶ配置を返す。条件に合うものがなければ、条件のないものを使う。"""
+    matched: list[dict[str, Any]] = [
+        media["option"]
+        for media in option["media"]
+        if "query" in media and media["query"].get("minHeight", 0) <= height <= media["query"]["maxHeight"]
+    ]
+    defaults = [media["option"] for media in option["media"] if "query" not in media]
+    (layout,) = matched or defaults
+    return layout
+
+
+def pixels(value: int | str, height: int) -> float:
+    return float(value.removesuffix("%")) / 100 * height if isinstance(value, str) else value
+
+
+# 271 は、667x331 の画面（4.7 インチの iPhone の横向きを想定）で、値の欄を除いたグラフの高さ
+@pytest.mark.parametrize("height", [CHART_HEIGHT, PORTRAIT_CHART_HEIGHT, 271, 288, 388])
+def test_panels_fit_in_chart_without_overlap_at_every_size(height: int) -> None:
+    layout = layout_for(week_chart(), height)
+
+    slider = layout["dataZoom"][1]
+    grids = [(pixels(grid["top"], height), pixels(grid["height"], height)) for grid in layout["grid"]]
+    titles = [pixels(title["top"], height) for title in layout["title"]]
+    dates = [axis["axisLabel"]["show"] for axis in layout["xAxis"]]
+    ends = [top + size + (18 if has_date else 0) for (top, size), has_date in zip(grids, dates, strict=True)]
+    assert dates[-1] is True
+    assert ends[-1] <= height - slider["bottom"] - slider["height"] + 1
+    for end, title in zip(ends, titles[1:], strict=False):
+        assert end <= title
+
+    for title, (top, _) in zip(titles, grids, strict=True):
+        assert title + 16 <= top
+
+
+@pytest.mark.parametrize(
+    ("height", "expected"),
+    [(CHART_HEIGHT, [True] * 3), (PORTRAIT_CHART_HEIGHT, [True] * 3), (388, [False, False, True])],
+)
+def test_dates_are_omitted_from_upper_panels_only_in_low_chart(height: int, expected: list[bool]) -> None:
+    layout = layout_for(week_chart(), height)
+
+    assert [axis["axisLabel"]["show"] for axis in layout["xAxis"]] == expected
+
+
+def test_wide_layout_is_same_as_base_option() -> None:
+    """PC の窓を狭めてから戻したとき、元の配置に戻る。"""
+    option = week_chart()
+    wide = layout_for(option, CHART_HEIGHT)
+
+    assert [title["top"] for title in wide["title"]] == [title["top"] for title in option["title"]]
+    assert wide["grid"] == [{"top": grid["top"], "height": grid["height"]} for grid in option["grid"]]
+    slider = option["dataZoom"][1]
+    assert wide["dataZoom"][1] == {"bottom": slider["bottom"], "height": slider["height"]}
+
+
+@pytest.mark.parametrize("gap", [-20, -1, 1, 20])
+def test_layout_does_not_change_with_rounded_heights(gap: int) -> None:
+    """ブラウザの表示倍率で、高さが少し変わっても、PC は PC の、縦向きは縦向きの配置のままにする。"""
+    option = week_chart()
+
+    for height in (CHART_HEIGHT, PORTRAIT_CHART_HEIGHT):
+        assert layout_for(option, height + gap) == layout_for(option, height)
+
+    assert layout_for(option, CHART_HEIGHT) != layout_for(option, PORTRAIT_CHART_HEIGHT)
+
+
+@pytest.mark.parametrize(("height", "expected"), [(CHART_HEIGHT, False), (PORTRAIT_CHART_HEIGHT, True), (288, True)])
+def test_many_bars_are_drawn_together_only_on_phone(height: int, expected: bool) -> None:
+    option = week_chart()
+
+    for series, change in zip(option["series"], layout_for(option, height)["series"], strict=True):
+        # 印と線は変えない。棒は、まとめて描くときも間引かない
+        assert change == (
+            {"large": expected, "largeThreshold": 400, "progressive": 0} if series["type"] == "bar" else {}
+        )
+        assert "sampling" not in series
+
+
+@pytest.mark.parametrize(
+    ("choice", "expected"),
+    [
+        (ALL_SHOWN, 1 + 6),
+        (shown(*Item, *EstimatedItem), 1 + 3),
+        (shown(Item.GENERATION, Item.SELL, Item.BUY, windows={7}), 1 + 2),
+        # 売電の移動平均はない
+        (shown(Item.SELL, windows={7, 30}), 1 + 1),
+        (shown(), 1),
+    ],
+)
+def test_space_for_touched_values_follows_shown_items(choice: Shown, expected: int) -> None:
+    assert count_tip_lines(choice) == expected

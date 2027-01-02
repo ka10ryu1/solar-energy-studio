@@ -5,9 +5,10 @@ import gc
 import json
 import logging
 import threading
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator, Callable, Generator, Iterator
 from concurrent.futures import Future
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -37,8 +38,9 @@ from solar_energy_studio.analytics.periods import ComparisonBase, Period, Unit
 from solar_energy_studio.analytics.totals import EnergyData
 from solar_energy_studio.gui.chart import CHART_HEIGHT
 from solar_energy_studio.gui.page import create_root
+from solar_energy_studio.gui.palette import DARK
 from solar_energy_studio.gui.view import DashboardView, build_view
-from solar_energy_studio.models import Reading
+from solar_energy_studio.models import Reading, SourceKind
 from solar_energy_studio.storage.database import StorageError
 from solar_energy_studio.store import EnergyStore
 
@@ -173,10 +175,10 @@ async def test_table_shows_same_values_as_chart_for_chosen_items() -> None:
         for label in ("消費", "売電", "買電", "充電（推計）", "放電（推計）", "7日平均", "30日平均"):
             user.find(kind=ui.checkbox, content=label).click()
 
-        await wait_until(lambda: [list(row) for row in rows(user)[:1]] == [["period", "generation"]])
+        await wait_until(lambda: [list(row) for row in rows(user)[:1]] == [["period", "short_period", "generation"]])
         assert rows(user)[-2:] == [
-            {"period": "2030/3/30（土）", "generation": "7.20"},
-            {"period": "2030/3/31（日）", "generation": "6.60（22/24時間）"},
+            {"period": "2030/3/30（土）", "short_period": "2030年\n3/30 土", "generation": "7.20"},
+            {"period": "2030/3/31（日）", "short_period": "2030年\n3/31 日", "generation": "6.60（22/24時間）"},
         ]
 
         choose(user, "グラフ")
@@ -297,18 +299,156 @@ async def test_range_is_sent_only_once_until_period_or_unit_changes() -> None:
         assert sent_range(user) is None
 
 
-async def test_tooltip_is_hidden_when_range_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
-    """残すと、ツールチップの日付と値が、別々の棒のものになる。"""
+async def test_touched_values_are_hidden_when_chart_changes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """残すと、日付と値が別々の棒のものになるか、隠した項目の値が見え続ける。"""
+    hide = [
+        ("dispatchAction", {"type": "hideTip"}),
+        ("dispatchAction", {"type": "updateAxisPointer", "currTrigger": "leave"}),
+    ]
     calls: list[tuple[object, ...]] = []
     monkeypatch.setattr(ui.echart, "run_chart_method", lambda _, *args: calls.append(args))
+
+    async def hides(condition: Callable[[], object]) -> bool:
+        await wait_until(condition)
+        made = list(calls)
+        calls.clear()
+        return made == hide
+
     async with open_dashboard(february_and_march()) as user:
         user.find(kind=ui.checkbox, content="消費").click()
-        await wait_until(lambda: chart_options(user)["legend"]["selected"]["消費"] is False)
+        assert await hides(lambda: chart_options(user)["legend"]["selected"]["消費"] is False)
+        user.find(ui.switch).click()
+        assert await hides(lambda: chart_options(user)["title"][0]["textStyle"]["color"] == DARK.text)
+        choose(user, "週")
+        assert await hides(lambda: bar_count(user) == 5)
+        choose(user, "数値一覧")
+        await see(user, ui.table)
+        assert await hides(lambda: calls)
+
+
+async def test_touched_values_are_kept_when_only_zero_labels_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    def has_labels() -> bool:
+        return any("label" in bar for bar in chart_options(user)["series"][0]["data"])
+
+    calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(ui.echart, "run_chart_method", lambda _, *args: calls.append(args))
+    async with open_dashboard(data(steady(days("2030/02/01", "2030/03/31"), generation=0))) as user:
+        choose(user, "時間")
+        await wait_until(lambda: bar_count(user) == 744 and not has_labels())
+        calls.clear()
+
+        zoom_in_browser(user, 100, 199)
+        await wait_until(has_labels)
         assert calls == []
 
-        choose(user, "週")
-        await wait_until(lambda: bar_count(user) == 5)
-        assert calls == [("dispatchAction", {"type": "hideTip"})]
+
+def is_open(element: ui.element) -> bool:
+    """スマートフォンの画面で、たたむ部品が開いているか。"""
+    assert "ses-fold" in element.classes
+    return "ses-open" in element.classes
+
+
+def parents_of(element: ui.element) -> Iterator[ui.element]:
+    return element.ancestors(include_self=True)
+
+
+async def test_display_settings_are_folded_on_phone_until_opened() -> None:
+    async with open_dashboard(february_and_march()) as user:
+        toggle = button(user, "表示の設定")
+        parts = [
+            next(part for part in parents_of(target) if "ses-fold" in part.classes)
+            for target in (
+                button(user, "週"),
+                *user.find(kind=ui.checkbox, content="消費").elements,
+                *user.find(kind=ui.checkbox, content="7日平均").elements,
+                *user.find(ui.label).elements & user.find("× 値なし").elements,
+                *user.find(marker="unit-note").elements,
+            )
+        ]
+        assert [is_open(part) for part in parts] == [False] * 5
+        assert toggle.props["aria-expanded"] == "false"
+
+        choose(user, "表示の設定")
+        assert all(is_open(part) for part in parts)
+        assert toggle.props["aria-expanded"] == "true"
+
+        # 期間・グラフと数値一覧の切り替えは、たたまない
+        for label in ("1か月", "数値一覧", "全体を表示", "前年同期"):
+            assert not any("ses-fold" in part.classes for part in parents_of(button(user, label)))
+
+        choose(user, "表示の設定")
+        assert not any(is_open(part) for part in parts)
+
+
+async def test_omitted_hatching_is_explained_only_on_phone() -> None:
+    """PC の画面では、棒が多くても斜線を省かない。"""
+    async with open_dashboard(february_and_march()) as user:
+        (note,) = user.find(kind=ui.label, content="（棒が多いと省略）").elements - user.find("0 ゼロ").elements
+
+        assert "ses-phone-only" in note.classes
+        assert not any("ses-phone-only" in label.classes for label in user.find("一部だけの合計").elements)
+
+
+async def test_menu_folds_actions_but_never_data_source() -> None:
+    async with open_dashboard(february_and_march()) as user:
+        (badge,) = user.find(marker="source").elements
+        assert not any("ses-fold" in part.classes for part in parents_of(badge))
+
+        menus = [
+            next(part for part in parents_of(target) if "ses-fold" in part.classes)
+            for target in (button(user, "取り込み"), button(user, "書き出し"), *user.find(ui.switch).elements)
+        ]
+        assert not is_open(menus[0])
+        choose(user, "メニュー")
+        assert all(menu is menus[0] and is_open(menu) for menu in menus)
+
+        # 取り込みの画面を閉じた後に、メニューを残さない
+        choose(user, "取り込み")
+        assert not is_open(menus[0])
+        # ボタンがいつも見える PC の画面では、閉じたまま押せる
+        choose(user, "取り込み")
+        assert not is_open(menus[0])
+
+
+async def test_choosing_data_source_closes_menu() -> None:
+    values = data(steady(days("2030/02/01", "2030/03/31")))
+    store = EnergyStore(Path("unused"), {SourceKind.ACTUAL: values, SourceKind.DEMO: values})
+    async with open_page(ready(store)) as user:
+        await see(user, ui.echart)
+        choose(user, "メニュー")
+        menu = next(part for part in parents_of(button(user, "架空データ")) if "ses-fold" in part.classes)
+        assert is_open(menu)
+
+        choose(user, "架空データ")
+        await wait_until(lambda: not is_open(menu))
+        await wait_until(lambda: text_of(user, "source") == "架空データを表示中")
+
+
+async def test_space_for_touched_values_shrinks_with_hidden_items() -> None:
+    async with open_dashboard(february_and_march()) as user:
+        (chart,) = user.find(ui.echart).elements
+        assert chart.parent_slot is not None
+        area = chart.parent_slot.parent
+        # 期間の 1 行と、6 項目と移動平均 4 本（発電・消費の 7 日と 30 日）を 2 列に並べた 5 行
+        assert area.style["--ses-readout-lines"] == "6"
+
+        # 消費と、その移動平均 2 本が減る
+        user.find(kind=ui.checkbox, content="消費").click()
+        await wait_until(lambda: area.style["--ses-readout-lines"] == "5")
+
+
+async def test_table_has_short_period_for_narrow_screen() -> None:
+    async with open_dashboard(february_and_march()) as user:
+        choose(user, "数値一覧")
+        await see(user, ui.table)
+        (table,) = user.find(ui.table).elements
+
+        # どちらを見せるかは CSS で決まるため、両方を渡していることだけを確かめる
+        template = table.slots["body-cell-period"].template
+        assert template is not None
+        assert "{{ props.value }}" in template
+        assert "{{ props.row.short_period }}" in template
+        assert table.rows[0]["short_period"] == "2030年\n3/1 金"
 
 
 async def test_zoom_is_kept_when_other_choices_change() -> None:

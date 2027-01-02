@@ -13,6 +13,38 @@ CONTROLS_CSS = """
 """
 
 
+class Fold:
+    """スマートフォンの画面でだけたたむ部分と、開閉のボタン。PC の画面では、ボタンを出さず、いつも見せる。"""
+
+    def __init__(self, label: str) -> None:
+        """閉じた状態のボタンを作る。たたむ部品は `add` で加える。"""
+        self._parts: list[ui.element] = []
+        self._is_open = False
+        self._button = ui.button(label, color=None, on_click=self._toggle)
+        self._button.props("dense outline no-caps aria-expanded=false").classes("ses-button ses-phone-only")
+
+    def classes(self, names: str) -> None:
+        """ボタンに CSS のクラスを加える。"""
+        self._button.classes(names)
+
+    def add(self, *parts: ui.element) -> None:
+        """たたむ部品を加える。"""
+        for part in parts:
+            part.classes("ses-fold")
+            self._parts.append(part)
+
+    def close(self) -> None:
+        """たたむ。"""
+        if self._is_open:
+            self._toggle()
+
+    def _toggle(self) -> None:
+        self._is_open = not self._is_open
+        self._button.props(f"aria-expanded={'true' if self._is_open else 'false'}")
+        for part in self._parts:
+            part.classes(toggle="ses-open")
+
+
 class Choices[T]:
     """横に並べたボタンから 1 つを選ぶ部品。
 
